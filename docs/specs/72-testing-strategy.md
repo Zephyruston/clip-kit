@@ -77,8 +77,8 @@ Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10
 
 - 本地/CI 统一命令：`make verify`（`check` + `fmt-check` + `lint`（`-D warnings`）+ `test` + `build`）；
   依赖/许可证变化时运行 `make security`（`cargo audit` + `cargo deny check`）。
-- GitHub `ubuntu-latest` 的 GPUI 构建需要安装系统开发包；Phase 1 在 CI 中补 apt 依赖并实测（至少包括 Wayland/X11/
-  xkbcommon/fontconfig/EGL 等 GPUI 构建所需包；以实际构建错误为准，不预先引入多余包）。
+- GitHub `ubuntu-latest` 的 GPUI 构建需要安装系统开发包；CI 已配置 apt 依赖并在真实 GitHub Actions 实测通过
+  （2026-12-20，run `50611552979`；包括 Wayland/X11/xkbcommon/fontconfig/EGL/freetype 等 GPUI 构建所需包，以实际构建错误为准）。
 - 依赖使用 `cargo add` 写入最新兼容版本并提交 `Cargo.lock`；禁止 `unwrap`/`expect` 处理可恢复错误的 lint 审查在
   clippy 与独立评审中检查。
 - 隐私门禁：单测/集成测试用标记文本扫描所有捕获输出；`rg` 检查生产代码无 `wl-copy`/`wl-paste` 调用。
