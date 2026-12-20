@@ -23,7 +23,7 @@ Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪�
 - **运行**：GNOME Shell 51 + Wayland 会话（当前仅支持 GNOME Wayland）
 - **构建**：Rust stable（edition 2024）、Make，以及 Linux GUI 构建依赖（Wayland/X11、fontconfig/freetype、EGL、xkbcommon 开发库；CI 使用的 Ubuntu 包列表见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）
 - **安装脚本**：`glib-compile-schemas`、`gsettings`、`python3`
-- **可选**：`uv`（`make setup` 通过 `uvx pre-commit` 安装 Git hooks）；`cargo-audit` 与 `cargo-deny`（`make tools` 安装，供 `make audit` 使用）
+- **可选**：`gtk-update-icon-cache`（安装脚本刷新用户图标缓存，缺失时告警）；`uv`（`make setup` 通过 `uvx pre-commit` 安装 Git hooks）；`cargo-audit` 与 `cargo-deny`（`make tools` 安装，供 `make audit` 使用）
 
 ## 安装（GNOME Wayland）
 
@@ -38,6 +38,7 @@ scripts/install-gnome.sh            # 安装二进制、扩展与 XDG autostart
 
 - 二进制安装到 `~/.local/bin/clip-kit`
 - 扩展安装到 `~/.local/share/gnome-shell/extensions/clip-kit@local/` 并编译 schema
+- 桌面入口写入 `~/.local/share/applications/org.clipkit.ClipKit.desktop`，应用图标安装到 `~/.local/share/icons/hicolor/scalable/apps/org.clipkit.ClipKit.svg`（供 GNOME Shell 显示应用名与图标）
 - 自启动文件写入 `~/.config/autostart/clip-kit.desktop`
 - 只读检测旧 `clip-board` 扩展、autostart、进程与快捷键冲突并告警，不修改旧配置或数据
 - 可通过 `--binary <PATH>` 指定源二进制
@@ -47,7 +48,7 @@ scripts/install-gnome.sh            # 安装二进制、扩展与 XDG autostart
 
 登录后 `clip-kit` 由 autostart 常驻，按 `Super+V` 打开/关闭面板。M0 不安装 D-Bus activation service：扩展热键不会自动拉起 app，app 未运行时只提示“剪贴板服务未运行”。
 
-卸载（移除扩展与 autostart，保留 `~/.local/bin/clip-kit` 与用户数据）：
+卸载（移除扩展、desktop entry、图标与 autostart，保留 `~/.local/bin/clip-kit` 与用户数据）：
 
 ```bash
 scripts/install-gnome.sh --uninstall

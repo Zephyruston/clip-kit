@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # User-level installer for clip-kit on GNOME Wayland.
-# Installs the release binary, the GNOME Shell extension (with compiled schema)
-# and XDG autostart. No root required.
+# Installs the release binary, the GNOME Shell extension (with compiled schema),
+# the application desktop entry/icon and XDG autostart. No root required.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +19,11 @@ CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
 EXT_SRC="${REPO_ROOT}/extension/${EXT_UUID}"
 EXT_DEST="${DATA_HOME}/gnome-shell/extensions/${EXT_UUID}"
 AUTOSTART_FILE="${CONFIG_HOME}/autostart/clip-kit.desktop"
+APP_ID="org.clipkit.ClipKit"
+APP_DESKTOP_FILE="${DATA_HOME}/applications/${APP_ID}.desktop"
+APP_ICON_NAME="${APP_ID}"
+APP_ICON_SRC="${REPO_ROOT}/assets/icons/${APP_ICON_NAME}.svg"
+APP_ICON_DEST="${DATA_HOME}/icons/hicolor/scalable/apps/${APP_ICON_NAME}.svg"
 
 usage() {
     cat <<'EOF'
@@ -169,6 +174,23 @@ PY
     log "updated org.gnome.shell ${key}"
 }
 
+refresh_icon_cache() {
+    local theme_dir="${DATA_HOME}/icons/hicolor"
+    if ! command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        warn "gtk-update-icon-cache not found; icon cache not refreshed (re-login may be required)"
+        return 0
+    fi
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        log "would refresh icon cache ${theme_dir}"
+        return 0
+    fi
+    if gtk-update-icon-cache -f -t "$theme_dir" >/dev/null 2>&1; then
+        log "refreshed icon cache ${theme_dir}"
+    else
+        warn "failed to refresh icon cache ${theme_dir}; icon may not appear until re-login"
+    fi
+}
+
 check_conflicts() {
     if [[ -d "${DATA_HOME}/gnome-shell/extensions/${LEGACY_EXT_UUID}" ]]; then
         warn "legacy extension ${LEGACY_EXT_UUID} is installed; its hotkey/panel may conflict (not modified)"
@@ -237,6 +259,10 @@ install_all() {
         echo "extension source is incomplete: ${EXT_SRC}" >&2
         exit 1
     fi
+    if [[ ! -f "${APP_ICON_SRC}" ]]; then
+        echo "application icon source is missing: ${APP_ICON_SRC}" >&2
+        exit 1
+    fi
     if [[ "$DRY_RUN" -eq 0 ]] && ! command -v glib-compile-schemas >/dev/null 2>&1; then
         echo "glib-compile-schemas is required (package glib2)" >&2
         exit 1
@@ -249,6 +275,9 @@ install_all() {
         log "would install binary ${BIN_SRC} -> ${BIN_DEST}"
         log "would replace extension ${EXT_DEST}"
         log "would compile schemas in ${EXT_DEST}/schemas"
+        log "would write desktop entry ${APP_DESKTOP_FILE}"
+        log "would install icon ${APP_ICON_DEST}"
+        refresh_icon_cache
         log "would write autostart ${AUTOSTART_FILE}"
         update_extension_list add enabled-extensions
         update_extension_list remove disabled-extensions
@@ -281,12 +310,36 @@ install_all() {
 
     local exec_cmd
     exec_cmd="$(quote_desktop_exec "$BIN_DEST")"
+    # GNOME Shell matches Wayland windows by app_id to this desktop file to
+    # resolve the app name and icon in overview/switchers.
+    local desktop_content
+    desktop_content="[Desktop Entry]
+Type=Application
+Name=clip-kit
+Comment=GNOME Wayland clipboard history panel
+Exec=${exec_cmd}
+Icon=${APP_ICON_NAME}
+Terminal=false
+NoDisplay=true
+StartupWMClass=${APP_ID}
+Categories=Utility;
+"
+    write_file "$APP_DESKTOP_FILE" "$desktop_content"
+    log "wrote desktop entry ${APP_DESKTOP_FILE}"
+
+    local icon_content
+    icon_content="$(<"$APP_ICON_SRC")"$'\n'
+    write_file "$APP_ICON_DEST" "$icon_content"
+    log "installed icon ${APP_ICON_DEST}"
+    refresh_icon_cache
+
     local autostart_content
     autostart_content="[Desktop Entry]
 Type=Application
 Name=clip-kit
 Comment=GNOME Wayland clipboard history panel
 Exec=${exec_cmd}
+Icon=${APP_ICON_NAME}
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -309,6 +362,9 @@ uninstall_all() {
         log "would remove extension ${EXT_DEST}"
         update_extension_list remove enabled-extensions
         update_extension_list remove disabled-extensions
+        log "would remove ${APP_DESKTOP_FILE}"
+        log "would remove ${APP_ICON_DEST}"
+        refresh_icon_cache
         log "would remove ${AUTOSTART_FILE}"
         log "dry-run complete; no files or settings were changed"
         return 0
@@ -316,9 +372,11 @@ uninstall_all() {
     rm -rf -- "$EXT_DEST"
     update_extension_list remove enabled-extensions
     update_extension_list remove disabled-extensions
+    rm -f -- "$APP_DESKTOP_FILE" "$APP_ICON_DEST"
+    refresh_icon_cache
     rm -f -- "$AUTOSTART_FILE"
     cat <<EOF
-[clip-kit-install] uninstalled extension and autostart.
+[clip-kit-install] uninstalled extension, desktop entry, icon and autostart.
 [clip-kit-install] Kept binary ${BIN_DEST} and user data under ${DATA_HOME}/clip-kit.
 [clip-kit-install] Log out and back in to finish removing the extension from GNOME Shell.
 EOF

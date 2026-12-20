@@ -31,6 +31,8 @@ use crate::ui::state::{
 };
 use crate::worker::CoreCommand;
 
+pub const WINDOW_TITLE: &str = "clip-kit";
+
 const ROW_HEIGHT: f32 = 30.;
 
 const C_BG: u32 = 0x0f1115;
@@ -193,6 +195,7 @@ pub struct PanelView {
 
 impl PanelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, deps: PanelDeps) -> Self {
+        window.set_window_title(WINDOW_TITLE);
         let input = cx.new(|cx| SearchInput::new(cx, "搜索剪贴板…"));
         let input_focus = input.read(cx).handle();
         let focus_handle = cx.focus_handle();
@@ -1979,6 +1982,14 @@ mod tests {
         view.read_with(cx, |view, _| {
             view.state.toast.as_ref().map(|toast| toast.text.clone())
         })
+    }
+
+    #[gpui::test]
+    fn panel_sets_wayland_window_title(cx: &mut TestAppContext) {
+        let (_harness, deps) = Harness::new(false);
+        let (_view, cx) = open_panel(cx, deps);
+
+        assert_eq!(cx.window_title().as_deref(), Some(WINDOW_TITLE));
     }
 
     #[gpui::test]

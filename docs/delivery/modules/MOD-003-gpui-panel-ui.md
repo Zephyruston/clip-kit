@@ -202,3 +202,17 @@
 - 质量门禁：`make verify`（104 tests，见 E5）
 - 独立评审：未单独执行（仅布局渲染调整）
 - 遗留缺口与下一动作：无；MOD-003 保持 verified
+
+### E7 — 2026-12-20 — window title for GNOME window list
+
+- 来源：user（反馈 Super+V 打开面板后窗口列表项空白、无程序名）
+- 代码版本：当前工作区
+- 状态变化：verified（不变）
+- Demo 验收变化：accepted（不变）
+- 用户决定与继续授权：用户反馈面板窗口在 GNOME 窗口列表中无标题/名称，要求补齐
+- 命令或操作：`PanelView::new` 调用 `window.set_window_title("clip-kit")`；新增组件测试 `panel_sets_wayland_window_title`；同步 `docs/specs/30-ui.md`
+- 预期结果：Wayland `xdg_toplevel` 标题为 `clip-kit`，窗口列表/切换器不再显示空标题
+- 实际结果：`make verify` 退出 0（105 tests）；重装并重启 `clip-kit`（PID 278266）后真实会话打开面板，底部窗口列表显示剪贴板图标与 `clip-kit` 名称
+- 质量门禁：`make verify` 通过
+- 独立评审：未单独执行（仅窗口标题设置与单测）
+- 遗留缺口与下一动作：无；MOD-003 保持 verified

@@ -171,3 +171,17 @@ CLI `clip-kit toggle` 与单实例 D-Bus 正常；用户在真实 GNOME Wayland 
 - 质量门禁：同 E4（`make test-install-gnome`、`make test-gnome-isolated`、`make verify` 101 tests）
 - 独立评审：未单独执行（仅快捷键默认值与安装脚本/文档变更）
 - 遗留缺口与下一动作：无；MOD-004 保持 verified；M1 保持 draft
+
+### E6 — 2026-12-20 — app icon and desktop entry
+
+- 来源：user（反馈 Super+V 面板在窗口列表/切换器中无图标、无程序名）
+- 代码版本：当前工作区
+- 状态变化：verified（不变）
+- Demo 验收变化：accepted（不变）
+- 用户决定与继续授权：用户要求为项目补齐应用图标与程序名
+- 命令或操作：新增 `assets/icons/org.clipkit.ClipKit.svg`；`scripts/install-gnome.sh` 写入 `~/.local/share/applications/org.clipkit.ClipKit.desktop`（`Name=clip-kit`、`Icon=org.clipkit.ClipKit`、`StartupWMClass=org.clipkit.ClipKit`、`NoDisplay=true`）与 hicolor 图标并用 `gtk-update-icon-cache -f -t` 刷新缓存，卸载时清理；`scripts/test-install-gnome.sh` 补充安装/卸载断言；同步 `docs/specs/12-gnome-integration.md` 与 README
+- 预期结果：GNOME Shell 按 Wayland `app_id=org.clipkit.ClipKit` 匹配 desktop entry，窗口列表/切换器显示 clip-kit 图标与名称
+- 实际结果：`make test-install-gnome` 退出 0（`ALL_INSTALL_CHECKS_PASSED`）；`make test-gnome-isolated` 退出 0；`make verify` 退出 0（105 tests）；`Gio.DesktopAppInfo` 解析 `org.clipkit.ClipKit.desktop` 为 `clip-kit`/`Icon=org.clipkit.ClipKit`，GTK 图标查找命中已安装 SVG；真实会话重装重启后截图确认底部窗口列表显示深色圆角底 + 琥珀色剪贴板图标与 `clip-kit` 名称
+- 质量门禁：`make verify`、`make test-install-gnome`、`make test-gnome-isolated` 通过
+- 独立评审：未单独执行（仅安装脚本、静态图标资源与测试/文档）
+- 遗留缺口与下一动作：无；MOD-004 保持 verified；M1 保持 draft

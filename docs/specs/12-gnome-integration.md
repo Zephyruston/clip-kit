@@ -126,17 +126,22 @@ extension/clip-kit@local/
   2. 复制 `extension/clip-kit@local/` 到 `~/.local/share/gnome-shell/extensions/clip-kit@local/`，执行
      `glib-compile-schemas --strict` 编译 `schemas/`。
   3. 写入/校正 `~/.config/autostart/clip-kit.desktop`（`Exec=/home/.../clip-kit`，`NoDisplay=true`，原子写文件）。
-  4. 将 `clip-kit@local` 加入 `org.gnome.shell enabled-extensions`（保留其它项、去重），移除 `disabled-extensions` 中同名项；
+  4. 写入/校正 `~/.local/share/applications/org.clipkit.ClipKit.desktop`（`Name=clip-kit`、`Icon=org.clipkit.ClipKit`、
+     `StartupWMClass=org.clipkit.ClipKit`、`NoDisplay=true`，`Icon=` 指向下一步安装的图标），并安装
+     `assets/icons/org.clipkit.ClipKit.svg` 到 `~/.local/share/icons/hicolor/scalable/apps/`，并在可用时调用
+     `gtk-update-icon-cache -f -t` 刷新用户 hicolor 缓存（缺失或失败仅告警）；桌面文件名与 Wayland `app_id`
+     一致，供 GNOME Shell 在 overview / 切换器中解析应用名与图标。
+  5. 将 `clip-kit@local` 加入 `org.gnome.shell enabled-extensions`（保留其它项、去重），移除 `disabled-extensions` 中同名项；
      gsettings 读取/解析/写入失败必须报错中止，绝不把读取失败当空列表覆盖用户配置。
-  5. 冲突检测（只读告警，不修改他人配置）：检测已安装的 `clip-board@local` 扩展、旧 `clip-board` autostart
+  6. 冲突检测（只读告警，不修改他人配置）：检测已安装的 `clip-board@local` 扩展、旧 `clip-board` autostart
      文件或名称为 `ClipBoard` 的 gsettings 自定义快捷键占用 `<Super>v`，提示用户手动
      禁用/清空。
-  6. 扩展先复制到临时目录并编译 schema 成功后原子替换旧目录；输出首次需注销重登加载扩展的提示；
+  7. 扩展先复制到临时目录并编译 schema 成功后原子替换旧目录；输出首次需注销重登加载扩展的提示；
      `--dry-run` 只打印将执行的动作、不写文件/设置（可选跳过二进制/工具存在性硬失败并告警）。
 - M0 不安装 D-Bus activation service，避免扩展 `Toggle`/CLI 在 app 未运行时被 session bus 自动拉起；
   `clipkit` 常驻由 XDG autostart 负责，app 未运行时扩展按 §7 提示服务未运行。
-- 卸载脚本参数 `--uninstall`：移除扩展目录、从 enabled-extensions 与 disabled-extensions 移除、移除 autostart；
-  默认不删除 `~/.local/bin/clip-kit` 与数据目录（文档说明）。
+- 卸载脚本参数 `--uninstall`：移除扩展目录、从 enabled-extensions 与 disabled-extensions 移除、移除 autostart
+  以及 desktop entry 与图标；默认不删除 `~/.local/bin/clip-kit` 与数据目录（文档说明）。
 - 安装脚本不触碰旧 `clip-board` 的 autostart 文件与数据。
 
 ## 7. 失败语义

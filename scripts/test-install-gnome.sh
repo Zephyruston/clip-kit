@@ -82,9 +82,14 @@ out1=$("$REPO/scripts/install-gnome.sh" --binary "$BIN" --dry-run 2>&1)
 printf "%s\n" "$out1" | rg "WARNING: legacy extension|dry-run complete|would install binary"
 printf "%s\n" "$out1" | rg -q "legacy clip-board autostart"
 printf "%s\n" "$out1" | rg -q "legacy ClipBoard shortcut"
+printf "%s\n" "$out1" | rg -q "would write desktop entry .*/applications/org.clipkit.ClipKit.desktop"
+printf "%s\n" "$out1" | rg -q "would install icon .*/icons/hicolor/scalable/apps/org.clipkit.ClipKit.svg"
+printf "%s\n" "$out1" | rg -q "would refresh icon cache .*/icons/hicolor"
 [[ ! -e "$HOME/.local/bin/clip-kit" ]]
 [[ ! -d "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local" ]]
 [[ ! -e "$XDG_CONFIG_HOME/autostart/clip-kit.desktop" ]]
+[[ ! -e "$XDG_DATA_HOME/applications/org.clipkit.ClipKit.desktop" ]]
+[[ ! -e "$XDG_DATA_HOME/icons/hicolor/scalable/apps/org.clipkit.ClipKit.svg" ]]
 ! gsettings get org.gnome.shell enabled-extensions | rg -q "clip-kit@local"
 
 echo "== install"
@@ -96,8 +101,17 @@ schema_default=$(gsettings --schemadir "$XDG_DATA_HOME/gnome-shell/extensions/cl
 [[ "$schema_default" == *"<Super>v"* && "$schema_default" != *"Shift"* ]]
 test -f "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"
 rg -q "^Exec=${HOME}/.local/bin/clip-kit$" "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"
+rg -q "^Icon=org.clipkit.ClipKit$" "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"
 rg -q "^NoDisplay=true$" "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"
 rg -q "^X-GNOME-Autostart-enabled=true$" "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"
+test -f "$XDG_DATA_HOME/applications/org.clipkit.ClipKit.desktop"
+rg -q "^Name=clip-kit$" "$XDG_DATA_HOME/applications/org.clipkit.ClipKit.desktop"
+rg -q "^Exec=${HOME}/.local/bin/clip-kit$" "$XDG_DATA_HOME/applications/org.clipkit.ClipKit.desktop"
+rg -q "^Icon=org.clipkit.ClipKit$" "$XDG_DATA_HOME/applications/org.clipkit.ClipKit.desktop"
+rg -q "^StartupWMClass=org.clipkit.ClipKit$" "$XDG_DATA_HOME/applications/org.clipkit.ClipKit.desktop"
+rg -q "^NoDisplay=true$" "$XDG_DATA_HOME/applications/org.clipkit.ClipKit.desktop"
+test -f "$XDG_DATA_HOME/icons/hicolor/scalable/apps/org.clipkit.ClipKit.svg"
+cmp -s "$REPO/assets/icons/org.clipkit.ClipKit.svg" "$XDG_DATA_HOME/icons/hicolor/scalable/apps/org.clipkit.ClipKit.svg"
 [[ ! -e "$XDG_DATA_HOME/dbus-1/services/org.clipkit.ClipKit.service" ]]
 enabled=$(gsettings get org.gnome.shell enabled-extensions)
 python3 -c "import ast,sys; items=ast.literal_eval(sys.argv[1]); assert \"keep@example.test\" in items and items.count(\"clip-kit@local\")==1, items" "$enabled"
@@ -118,6 +132,8 @@ echo "== uninstall"
 "$REPO/scripts/install-gnome.sh" --uninstall >/dev/null
 [[ ! -d "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local" ]]
 [[ ! -f "$XDG_CONFIG_HOME/autostart/clip-kit.desktop" ]]
+[[ ! -f "$XDG_DATA_HOME/applications/org.clipkit.ClipKit.desktop" ]]
+[[ ! -f "$XDG_DATA_HOME/icons/hicolor/scalable/apps/org.clipkit.ClipKit.svg" ]]
 test -x "$HOME/.local/bin/clip-kit"
 enabled=$(gsettings get org.gnome.shell enabled-extensions)
 python3 -c "import ast,sys; items=ast.literal_eval(sys.argv[1]); assert \"clip-kit@local\" not in items and \"keep@example.test\" in items, items" "$enabled"
