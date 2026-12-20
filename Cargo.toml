@@ -1,0 +1,37 @@
+[package]
+name = "clip-kit"
+version = "0.1.0"
+description = "A desktop clipboard manager GUI built with GPUI."
+edition = "2024"
+license = "MIT"
+publish = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+dirs = "7.0.0"
+futures = "0.3.34"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+libc = "0.2.191"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+signal-hook = "0.4.6"
+thiserror = "2.0.21"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+unicode-segmentation = "1.14.0"
+zbus = { version = "5.19.0", features = ["async-io", "blocking-api"] }
+
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+tempfile = "3.27.0"

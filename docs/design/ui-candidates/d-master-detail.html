@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clip-kit UI 候选 D · 双栏列表 + 详情</title>
+<link rel="stylesheet" href="shared/stage.css">
+<style>
+  /* 候选 D：双栏（master-detail）—— 左栏紧凑列表负责定位，右栏常驻显示选中项的完整文本或大图，
+     写回前即可确认内容。窗口 860×540。
+     交互差异：点击行只选中，Enter / 右栏“写回”按钮才写回（其余键位不变）。 */
+  .master {
+    --bg: #15171c;
+    --panel: #1a1d23;
+    --card: rgba(255, 255, 255, 0.04);
+    --hover: rgba(255, 255, 255, 0.055);
+    --fg: #e8eaf0;
+    --dim: rgba(232, 234, 240, 0.55);
+    --faint: rgba(232, 234, 240, 0.32);
+    --border: rgba(255, 255, 255, 0.07);
+    --accent: #7aa2f7;
+    --accent-soft: rgba(122, 162, 247, 0.14);
+    --pin: #f6d32d;
+    --danger: #f7768e;
+    --success: #9ece6a;
+
+    width: 860px;
+    height: 540px;
+    border-radius: 14px;
+    display: grid;
+    grid-template-columns: 350px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 34px;
+    background: var(--bg);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    font: 13px/1.5 "Noto Sans", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .master :is(button, input) {
+    font: inherit;
+    color: inherit;
+  }
+
+  .master button {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .master .ic {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  /* ---------- 左栏 ---------- */
+  .master .left {
+    grid-area: 1 / 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+  }
+
+  .master .top {
+    flex: none;
+    padding: 10px 10px 0;
+  }
+
+  .master .search {
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px 0 10px;
+    border-radius: 8px;
+    background: var(--card);
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+
+  .master .search:focus-within {
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+
+  .master .search .ic {
+    color: var(--dim);
+  }
+
+  .master .search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    background: none;
+    border: 0;
+    outline: 0;
+    font-size: 13.5px;
+    caret-color: var(--accent);
+  }
+
+  .master .search input::placeholder {
+    color: var(--faint);
+  }
+
+  .master .search-clear {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .master .search-clear:hover {
+    background: var(--hover);
+  }
+
+  .master .chips {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .master .chip {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .master .chip:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+
+  .master .chip.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .master .chip .n {
+    font-size: 10.5px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .master .chip.active .n {
+    color: var(--accent);
+    opacity: 0.8;
+  }
+
+  .master .chips .sp {
+    flex: 1;
+  }
+
+  .master .clear {
+    position: relative;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--dim);
+    overflow: hidden;
+  }
+
+  .master .clear .ic {
+    width: 14px;
+    height: 14px;
+  }
+
+  .master[data-confirm="1"] .clear,
+  .master[data-confirm="1"] .clear:hover {
+    background: rgba(247, 118, 142, 0.16);
+    color: var(--danger);
+  }
+
+  .master .clear-progress {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 2px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--danger);
+    transform-origin: left;
+    opacity: 0;
+  }
+
+  .master[data-confirm="1"] .clear-progress {
+    opacity: 1;
+  }
+
+  .master .banner {
+    flex: none;
+    margin: 8px 10px 0;
+    min-height: 32px;
+    padding: 0 10px;
+    align-items: center;
+    gap: 8px;
+    border-radius: 8px;
+    background: rgba(247, 118, 142, 0.12);
+    font-size: 12px;
+    color: #ffb8c5;
+  }
+
+  .master .banner .ic {
+    width: 14px;
+    height: 14px;
+  }
+
+  .master .listwrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    margin-top: 8px;
+    display: flex;
+  }
+
+  .master [data-ck="list"] {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+  }
+
+  .master .row {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr) 62px 24px;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 8px 0 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    cursor: pointer;
+  }
+
+  .master .row:hover:not(.selected) {
+    background: var(--hover);
+  }
+
+  .master .row.selected {
+    background: var(--accent-soft);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+  .master .lead {
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .master .row .lead .ic {
+    width: 15px;
+    height: 15px;
+  }
+
+  .master .thumb {
+    width: 26px;
+    height: 20px;
+    border-radius: 4px;
+    object-fit: cover;
+    display: block;
+    background: #0d0e12;
+  }
+
+  .master .t {
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .master .tm {
+    font-size: 11.5px;
+    color: var(--dim);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .master .act {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+    opacity: 0;
+  }
+
+  .master .act .ic {
+    width: 14px;
+    height: 14px;
+  }
+
+  .master .row:hover .act,
+  .master .row.selected .act,
+  .master .row.pinned .act.pin {
+    opacity: 1;
+  }
+
+  .master .act:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .master .row.pinned .act.pin {
+    color: var(--pin);
+  }
+
+  .master mark {
+    background: rgba(122, 162, 247, 0.26);
+    color: inherit;
+    border-radius: 3px;
+  }
+
+  .master .state {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+  }
+
+  .master .state .ic {
+    width: 30px;
+    height: 30px;
+    margin-bottom: 6px;
+    color: var(--faint);
+  }
+
+  .master .state .h {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .master .state .p {
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  /* ---------- 右栏 ---------- */
+  .master .right {
+    grid-area: 1 / 2;
+    position: relative;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .master .close {
+    position: absolute;
+    top: 10px;
+    right: 12px;
+    z-index: 2;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .master .close:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+
+  .master [data-ck="detail"] {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .master [data-ck="detail"]:empty::before {
+    content: "选择一条记录查看完整内容";
+    margin: auto;
+    color: var(--faint);
+    font-size: 13px;
+  }
+
+  .master .d-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 48px 11px 18px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .master .d-kind {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .master .d-meta {
+    color: var(--dim);
+    font-size: 12px;
+  }
+
+  .master .d-pin {
+    margin-left: auto;
+    color: var(--pin);
+    font-size: 12px;
+  }
+
+  .master .d-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    margin: 12px 16px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: var(--card);
+  }
+
+  .master .d-body pre {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font: 13.5px/1.7 "Noto Sans", "Noto Sans CJK SC", sans-serif;
+    color: var(--fg);
+  }
+
+  .master .d-body pre.mono {
+    font: 13px/1.65 "JetBrains Mono", "Noto Sans Mono", "Noto Sans Mono CJK SC", monospace;
+    tab-size: 4;
+  }
+
+  .master .d-media {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    margin: 12px 16px;
+    border-radius: 10px;
+    background: #0d0e12;
+    display: grid;
+    place-items: center;
+  }
+
+  .master .d-media img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+
+  .master .d-actions {
+    flex: none;
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 16px 14px;
+  }
+
+  .master .d-btn {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(255, 255, 255, 0.07);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .master .d-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .master .d-btn .ic {
+    width: 15px;
+    height: 15px;
+  }
+
+  .master .d-btn .k {
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(0, 0, 0, 0.25);
+    font-size: 10.5px;
+    font-weight: 500;
+    opacity: 0.75;
+  }
+
+  .master .d-btn.primary,
+  .master .d-btn.primary:hover {
+    background: var(--accent);
+    color: #0f1420;
+  }
+
+  .master .d-btn.primary .k {
+    background: rgba(0, 0, 0, 0.18);
+  }
+
+  .master .d-btn.danger {
+    color: var(--danger);
+  }
+
+  .master .d-btn.danger:hover {
+    background: rgba(247, 118, 142, 0.12);
+  }
+
+  /* ---------- 底部状态栏 ---------- */
+  .master .footer {
+    grid-area: 2 / 1 / 3 / 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 14px;
+    font-size: 12px;
+    color: var(--dim);
+    box-shadow: inset 0 1px var(--border);
+  }
+
+  .master .status {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .master .status[data-kind="success"] {
+    color: var(--success);
+  }
+
+  .master .status[data-kind="error"] {
+    color: var(--danger);
+  }
+
+  .master .hints {
+    flex: none;
+    font-size: 11px;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+
+  .master kbd {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  .master .hints span {
+    margin-left: 10px;
+  }
+</style>
+</head>
+<body>
+  <div class="window master" data-ck-root data-ext="online" data-title="候选 D · 双栏列表 + 详情">
+    <section class="left">
+      <div class="top">
+        <div class="search">
+          <span data-icon="search"></span>
+          <input data-ck="search" type="text" placeholder="搜索剪贴板…" spellcheck="false" autocomplete="off">
+          <button class="search-clear" data-ck="search-clear" data-icon="close" title="清除搜索"></button>
+        </div>
+        <div class="chips">
+          <button class="chip" data-ck="filter" data-kind="all">全部 <span class="n" data-ck="count-all"></span></button>
+          <button class="chip" data-ck="filter" data-kind="text">文本 <span class="n" data-ck="count-text"></span></button>
+          <button class="chip" data-ck="filter" data-kind="image">图片 <span class="n" data-ck="count-image"></span></button>
+          <span class="sp"></span>
+          <button class="clear" data-ck="clear" title="清空未置顶项（需二次确认）">
+            <span data-icon="trash"></span><span data-ck="clear-label">清空</span>
+            <span class="clear-progress" data-ck="clear-progress"></span>
+          </button>
+        </div>
+      </div>
+      <div class="banner" data-ck="offline">
+        <span data-icon="warning"></span>
+        <span>GNOME 扩展未连接，剪贴板记录已暂停</span>
+      </div>
+      <div class="listwrap">
+        <div class="list" data-ck="list"></div>
+        <div class="state" data-ck="empty">
+          <span data-icon="clipboard"></span>
+          <div class="h">暂无历史记录</div>
+          <div class="p">去任意应用复制点内容试试</div>
+        </div>
+        <div class="state" data-ck="nomatch">
+          <span data-icon="search"></span>
+          <div class="h">无匹配结果</div>
+          <div class="p">换个关键词，或切回“全部”</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="right">
+      <button class="close" data-ck="close" data-icon="close" title="关闭（Esc）"></button>
+      <div data-ck="detail"></div>
+    </section>
+
+    <footer class="footer">
+      <span class="status" data-ck="status"></span>
+      <span class="hints">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+        <span><kbd>Enter</kbd> 写回</span>
+        <span><kbd>Alt</kbd><kbd>1–9</kbd> 快选</span>
+        <span><kbd>Esc</kbd> 关闭</span>
+      </span>
+    </footer>
+  </div>
+
+  <script src="shared/engine.js"></script>
+  <script>
+    // 原型用内嵌 SVG 模拟“原图”；真实实现为 images/<hash> 的预览图（≤2560px）。
+    const DETAIL_CHARS = 2000;
+
+    CK.clickBehavior = 'select';
+
+    CK.row = (it, ui) => {
+      const image = it.kind === 'image';
+      const lead = image
+        ? `<img class="thumb" src="${it.src}" alt="">`
+        : `<span class="lead">${CK.icon(it.icon)}</span>`;
+      const t = image
+        ? `图片 ${it.w}×${it.h} · ${it.format}`
+        : (ui.query ? CK.hl(it.p1, ui.query) : CK.esc(it.p1));
+      return `<div class="row kind-${it.kind}${it.pinned ? ' pinned' : ''}${ui.selected ? ' selected' : ''}" data-ck-row="${it.id}" data-act="row">
+        ${lead}
+        <span class="t">${t}</span>
+        <span class="tm">${it.time}</span>
+        <button class="act pin" data-act="pin" data-id="${it.id}" title="置顶 / 取消置顶（Ctrl+P）">${CK.icon('star', '', it.pinned)}</button>
+      </div>`;
+    };
+
+    CK.detail = (it) => {
+      const image = it.kind === 'image';
+      const mono = it.type === 'code' || it.type === 'cmd';
+      const head = `<div class="d-head">
+          <span class="d-kind">${CK.typeLabel(it)}</span>
+          <span class="d-meta">${image ? `${it.w}×${it.h} · ${it.format} · ${it.sizeLabel}` : `${it.lines} 行 · ${it.sizeLabel}`} · ${it.time}</span>
+          ${it.pinned ? '<span class="d-pin">★ 已置顶</span>' : ''}
+        </div>`;
+      let body;
+      if (image) {
+        body = `<div class="d-media"><img src="${it.src}" alt=""></div>`;
+      } else {
+        // 超长文本只渲染前 N 个字符，保证帧时间（真实实现同样需要截断）。
+        const chars = Array.from(it.text);
+        const full = chars.length > DETAIL_CHARS ? chars.slice(0, DETAIL_CHARS).join('') + '\n…（内容过长，仅显示开头部分）' : it.text;
+        body = `<div class="d-body"><pre class="${mono ? 'mono' : ''}">${CK.esc(full)}</pre></div>`;
+      }
+      const acts = `<div class="d-actions">
+          <button class="d-btn primary" data-act="paste" data-id="${it.id}">${CK.icon('enter')} 写回 <span class="k">Enter</span></button>
+          <button class="d-btn" data-act="pin" data-id="${it.id}">${CK.icon('star', '', it.pinned)} ${it.pinned ? '取消置顶' : '置顶'} <span class="k">Ctrl+P</span></button>
+          <button class="d-btn danger" data-act="delete" data-id="${it.id}">${CK.icon('trash')} 删除 <span class="k">Del</span></button>
+        </div>`;
+      return head + body + acts;
+    };
+
+    CK.boot();
+  </script>
+</body>
+</html>

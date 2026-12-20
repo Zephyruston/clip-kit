@@ -1,0 +1,182 @@
+/* 页面舞台 —— 只用于在浏览器里预览原型（模拟桌面背景、演示控制条、重开遮罩），不属于面板 UI。 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-family: "Noto Sans", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  background:
+    radial-gradient(1100px 700px at 78% 12%, rgba(74, 116, 190, 0.34), transparent 62%),
+    radial-gradient(900px 620px at 12% 92%, rgba(38, 122, 112, 0.28), transparent 60%),
+    linear-gradient(160deg, #131926 0%, #0a0d13 100%);
+}
+
+.window {
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    0 40px 90px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(255, 255, 255, 0.07);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.window.is-closed {
+  opacity: 0;
+  transform: scale(0.985);
+  pointer-events: none;
+}
+
+/* 内嵌到总览页时（?embed=1）：背景与阴影交给缩略图容器处理 */
+body.ck-embed {
+  background: transparent;
+}
+
+body.ck-embed .window {
+  box-shadow: none;
+}
+
+/* 候选页共用的状态钩子：由引擎在根节点上切换 data-*，候选页只管可见时的样式。
+   选择器带 [data-ck-root] 前缀以保证优先级高于候选页的类选择器。 */
+[data-ck-root] [data-ck="offline"],
+[data-ck-root] [data-ck="empty"],
+[data-ck-root] [data-ck="nomatch"],
+[data-ck-root] [data-ck="preview"],
+[data-ck-root] [data-ck="toast"] {
+  display: none;
+}
+
+[data-ck-root][data-ext="offline"] [data-ck="offline"],
+[data-ck-root][data-empty="1"] [data-ck="empty"],
+[data-ck-root][data-nomatch="1"] [data-ck="nomatch"],
+[data-ck-root][data-preview="on"] [data-ck="preview"],
+[data-ck-root][data-toast="success"] [data-ck="toast"],
+[data-ck-root][data-toast="error"] [data-ck="toast"],
+[data-ck-root][data-toast="info"] [data-ck="toast"] {
+  display: flex;
+}
+
+/* 非空查询时清除按钮恢复候选页自己声明的 display。 */
+[data-ck-root][data-query="0"] [data-ck="search-clear"] {
+  display: none;
+}
+
+/* 空历史 / 无匹配时隐藏列表容器（它与状态块是并列的兄弟节点，否则会各占一半宽度）。 */
+[data-ck-root][data-empty="1"] [data-ck="list"],
+[data-ck-root][data-nomatch="1"] [data-ck="list"] {
+  display: none;
+}
+
+/* toast 出现期间让出底部空间（候选 C 的 toast 独立浮动，此处只是顺带隐藏快捷键提示）。 */
+[data-ck-root][data-toast="success"] .hints,
+[data-ck-root][data-toast="error"] .hints,
+[data-ck-root][data-toast="info"] .hints {
+  visibility: hidden;
+}
+
+[data-ck="list"] {
+  scrollbar-width: none;
+}
+
+[data-ck="list"]::-webkit-scrollbar {
+  display: none;
+}
+
+.ck-demo kbd,
+.ck-reopen kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: 600 11px/1.6 "Noto Sans", "Noto Sans CJK SC", sans-serif;
+}
+
+/* 演示控制条 */
+.ck-demo {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(20, 22, 28, 0.94);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  font: 12px/1.4 "Noto Sans", "Noto Sans CJK SC", sans-serif;
+  color: #cfd6e4;
+}
+
+.ck-demo .title {
+  margin-right: 4px;
+  opacity: 0.6;
+}
+
+.ck-demo button {
+  font: inherit;
+  color: #dbe2f0;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+
+.ck-demo button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.ck-demo button[data-on="true"] {
+  background: #c01c1c;
+  border-color: #c01c1c;
+  color: #fff;
+}
+
+/* 面板关闭后的重开遮罩 */
+.ck-reopen {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: none;
+  place-items: center;
+  cursor: pointer;
+  user-select: none;
+}
+
+body.ck-closed .ck-reopen {
+  display: grid;
+}
+
+.ck-reopen .hint {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 26px;
+  border-radius: 14px;
+  background: rgba(20, 22, 28, 0.92);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  color: #cfd6e4;
+  font: 14px/1.6 "Noto Sans", "Noto Sans CJK SC", sans-serif;
+  text-align: center;
+}
+
+.ck-reopen .hint b {
+  color: #fff;
+  font-size: 16px;
+}
+
+.ck-reopen .hint small {
+  opacity: 0.6;
+}

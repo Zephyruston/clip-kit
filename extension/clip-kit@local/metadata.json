@@ -1,0 +1,7 @@
+{
+  "uuid": "clip-kit@local",
+  "name": "Clip-Kit Clipboard History",
+  "description": "Thin clipboard bridge for clip-kit: captures text/images, writes clipboard back, registers the toggle shortcut and activates the GPUI panel.",
+  "shell-version": ["51"],
+  "settings-schema": "org.gnome.shell.extensions.clip-kit"
+}

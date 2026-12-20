@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.clip-kit" path="/org/gnome/shell/extensions/clip-kit/">
+    <key name="toggle-panel" type="as">
+      <default>['&lt;Super&gt;v']</default>
+      <summary>Clip-Kit panel shortcut</summary>
+      <description>Keyboard shortcut that toggles the clip-kit panel.</description>
+    </key>
+  </schema>
+</schemalist>

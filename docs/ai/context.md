@@ -1,0 +1,55 @@
+# 项目上下文
+
+> 这是 AI 助手快速恢复上下文的事实来源。只记录稳定、已确认的信息；临时推理和聊天过程不写入此处。
+
+## 已确认事实
+
+- 项目名称：`clip-kit`。
+- 项目目标：基于 GPUI 的桌面剪贴板 GUI 程序。
+- 当前版本：`0.1.0`。
+- 当前状态：M0 规格已由用户确认；Phase 0 research spike 完成；Phase 1 工程骨架与 Phase 2 MOD-001 核心历史存储、Phase 3 MOD-002（GNOME 扩展桥接与安装，IMP-009 决定保持现状、不恢复 D-Bus activation service）、Phase 4 MOD-003（GPUI 面板 UI）、Phase 5 MOD-004（端到端集成、安装与真机验收）均已由用户 E3 接受为 verified；M0 全部模块 verified（MOD-004 E3，2026-12-20）。Phase 5 完成审计修复、独立评审（P0 0/P1 1/P2 3/P3 9 有效问题修复）、`make verify`（88 tests）、`make security`、`make test-gnome-isolated`、`make test-install-gnome` 与真实 GNOME 会话注销重登安装/物理 `Super+Shift+V` 居中/关闭、fcitx5 搜索、文本/图片/标记捕获、过滤/导航/置顶/删除/两步清空/悬停预览、Enter/点击/Alt+数字写回与 `Ctrl+V` 粘贴、自写回抑制、失焦关闭、扩展离线/停止 app 提示、日志脱敏与权限/spool 检查（真机期间修复 frame-rect 0×0 居中重试与悬停覆盖层阻塞点击）；M1 保持 draft，未开始实现。
+- 本地与 CI 的统一命令定义在 `Makefile`。
+- 跨模块/多阶段功能的规格位于 `docs/specs/`（M0 设计：GPUI 主面板 + 轻量 GNOME Shell 扩展，所有剪贴板读写只走扩展，无 `wl-copy`/`wl-paste`），研究备忘位于 `docs/research/`，架构决策见 `docs/adr/0002-gpui-gnome-extension-architecture.md`。
+- 多模块项目的交付状态和证据位于 `docs/delivery/`，模块看板是该目录的 `README.md`。
+- `.agents/skills/{spec,research,impl,delivery}/SKILL.md` 定义了从规格到交付的工作流。
+
+## 架构边界
+
+- 入口层只负责进程装配、应用初始化和退出；`src/main.rs` 装配核心 worker、`AppServer`、扩展 watcher 与 GPUI 运行时（`ui::runtime`），并保留 CLI `toggle`/单实例/信号优雅退出。
+- UI 层基于 GPUI，位于 `src/ui/`：`state.rs`（纯 UI 状态机与内容分类/紧凑元数据/高亮辅助）、`input.rs`（SearchInput/IME）、`images.rs`（后台图片解码与 LRU）、`icons.rs`（内联 SVG 图标数据）、`panel.rs`（高密度等宽终端风 PanelView 渲染/键鼠交互/写回协调）、`runtime.rs`（事件转发/窗口生命周期/扩展操作线程与 CancelSet）。
+- 当前已实现 `src/content.rs`（内容校验与脱敏）、`src/store.rs`（SQLite 历史与图片/缩略图）、`src/worker.rs`（核心 worker 与 WriteGuard）、`src/bridge.rs`（App D-Bus 服务、ExtensionClient、watcher/写回协调）、`src/spool.rs`（私有 runtime spool 通道）、`src/selection.rs`（过滤/选择状态机与 lowercase 缓存过滤）、`src/cli.rs`、`src/logging.rs`，以及生产扩展 `extension/clip-kit@local/`、安装/隔离测试脚本与 cua-kit Demo 脚本（`scripts/demo-seed.py`、`scripts/demo-ui-cua-kit.sh`）。
+- 架构决策：GPUI 主面板 + 轻量 GNOME Shell 扩展，历史捕获/系统剪贴板写回与自回环抑制只走扩展、无 `wl-copy`/`wl-paste`（ADR-0002、`docs/specs/`；搜索框文本编辑快捷键口径见 `99-key-decisions.md` D15）。
+
+## 当前非目标
+
+- 模板未预装数据库、网络服务、鉴权、RPC 或特定云厂商 SDK。
+- 未预设微服务拆分或 HTTP API；在需求出现前保持本地单进程桌面应用模型。
+- M0 不接入数据库/网络服务/鉴权/RPC/云厂商 SDK；不引入 `wl-copy`/`wl-paste` 依赖。
+
+## 已知扩展点
+
+- 新界面或交互：先更新功能规格，再实现视图与测试。
+- 新外部依赖：明确生命周期、平台权限、失败语义和可观测性。
+- 新架构决策：复制 ADR 模板并记录备选方案、后果和回滚方式。
+
+## 变更记录
+
+维护最近且仍有上下文价值的变更；不要把它写成逐提交镜像。
+
+- 初始模板：建立工程骨架、健康检查、测试、容器化和 AI 协作规范。
+- 清理模板：移除 HTTP 服务、OpenAPI、容器及 Web 配置相关内容，调整为剪贴板 GUI 工程骨架。
+- 2026-12-19：完成 Phase 0 两份 research spike；确定 GNOME 垂直切片架构（GPUI 主 UI + 轻量 Shell 扩展 + D-Bus/spool）；产出并确认 M0 规格集、ADR-0002 与 MOD-001~004 交付卡片。
+- 2026-12-19：Phase 1 骨架 + Phase 2 MOD-001 实现完成并通过 `make verify` 与独立评审修复；MOD-001 经用户 E3 接受为 verified。
+- 2026-12-19：Phase 3 MOD-002（生产 GNOME 扩展、spool/D-Bus bridge、安装脚本、隔离 headless 测试、GPUI probe 夹具）实现完成，通过隔离测试与独立评审修复，进入 Demo 待验收。
+- 2026-12-19：用户 E3 接受 MOD-002 并授权继续 MOD-003，同时决定保持现状不恢复 D-Bus activation（IMP-009 closed）。
+- 2026-12-19：Phase 4 MOD-003（GPUI 面板 UI：窗口生命周期、SearchInput/IME、虚拟列表、过滤/导航/置顶/删除/两步清空、缩略图/大图预览 LRU、失焦 debounce、写回取消/超时协调、cua-kit Demo 脚本）实现完成，通过 `make verify`（82 tests）、`make security`、`make test-gnome-isolated`、`make test-install-gnome`、cua-kit Demo 与独立评审修复，进入 Demo 待验收。
+- 2026-12-19：用户 E3 接受 MOD-003 并授权继续 MOD-004；当前所有 M0 模块中 MOD-001/002/003 verified，MOD-004 ready 待新会话开始。
+- 2026-12-19：Phase 5 / MOD-004 实现、门禁与独立评审修复完成：修复扩展捕获 spool 竞态、`disable()` in-flight `SetClipboard` 回复/清理、焦点显示器跟踪与 clamp、spool 属主/runtime 校验；Store `O_NOFOLLOW`/fstat/目录/DB symlink 边界与孤儿日志；增加单实例前置探测与 `ArmWriteGuard` 写回护盾刷新；CLI/隔离/安装测试补强；同步规格（D15 搜索框快捷键口径、去除 D-Bus activation service 旧表述）与 93（IMP-008 真实 Demo 残余 open、新增 IMP-014/015）；`make verify`（87 tests）、`make security`、`make test-gnome-isolated`、`make test-install-gnome` 通过；等待用户配合注销重登执行真机 Demo。
+- 2026-12-20：MOD-004 真机安装与 Demo 执行完成：真实环境 dry-run/安装/停用旧 clip-board、两次注销重登、物理 `Super+Shift+V` 居中/关闭、fcitx5 中文搜索、文本/图片/标记捕获、过滤/导航/置顶/删除/两步清空/悬停预览、Enter/点击/Alt+数字写回与 `Ctrl+V` 粘贴、自写回抑制、失焦关闭、扩展离线与停止 app 提示、日志/权限/spool 检查全部通过；真机期间修复扩展 frame rect 0×0 居中重试与 UI 悬停覆盖层点击转发（88 tests）；最终门禁通过，MOD-004 进入 `demoable + pending` 等待用户验收。
+- 2026-12-20：用户 E3 审阅 MOD-004 真机 Demo 并明确接受；MOD-004 更新为 verified，M0（MOD-001~MOD-004）验收完成；M1 保持 draft。
+- 2026-12-20：收尾 `93-improvements-review.md` 遗留项：IMP-001 对齐 GPUI v0.3.0 上游 apt 依赖列表（本地 `make verify` 通过；干净容器 apt 安装受网络限速未完成，仓库无远程，真实 GitHub Actions 首次运行待 push 后确认）；IMP-002 记录 zbus 5.19/6.7 长期共存理由（99 D16）；IMP-003 CI security job 改用 `cargo-audit` CLI（`taiki-e/install-action@v2`）并收敛权限；IMP-013 启用 `gpui` dev-dependency feature `test-support`，新增 7 个 `PanelView` 组件级测试（`make verify` 95 tests 通过）。
+- 2026-12-20：关闭 93 其余 P3 遗留项：IMP-005 图片读取保留 hash/header 校验去掉重复解码；IMP-007 扩展 spool 改用 `GLib.open(O_NOFOLLOW)` + fd 元数据 + `GioUnix.InputStream` 并补隔离测试；IMP-014 `row_meta` 随列表刷新裁剪 + 组件测试；IMP-015 信号改为事件驱动退出并移除 50 ms 轮询；同步 11/12/70 规格，`make verify`（97 tests）/`make test-gnome-isolated` 通过。
+- 2026-12-20：按用户选定的设计候选 E 重绘面板 UI 为高密度等宽（终端风）：窗口 480×620、30px 统一行高、22/46/1fr/96/44 列网格、类型标签（TXT/IMG/URL/MAIL/CMD/CODE，按 id 缓存）与快选序号、紧凑元数据列（`1L·40B·8m`/`1200x800·now`）、搜索匹配高亮、`[清空]/[esc]` 头部与 3 秒倒计时条、悬停/选中显示置顶/删除 SVG 图标（移除单独粘贴按钮，点击行写回）、TUI 风格图片预览卡（按悬停行上下半区贴底/贴顶）、状态栏计数与快捷键提示；系统等宽字体栈解析（JetBrains Mono/Noto Sans Mono 等 + CJK 回退）；同步 `30-ui.md`、README 与 cua-kit Demo 脚本坐标；`make verify`（99 tests）通过，隔离环境截图验证过列表/搜索高亮/悬停预览；随后修复真机反馈的列表滚动问题（GPUI 首次布局因宽度变化丢弃 uniform size hint，导致未测量行高度为 0、下箭头越过首屏后选中项跑出视口且滚轮只能滚动约一屏）：改为按统一 `ROW_HEIGHT` 计算滚动锚点，并在首次布局后重新写入 uniform hint 且恢复锚点（补回归测试 `panel_repeated_down_at_end_keeps_last_row_selected_and_visible`、`panel_wheel_scroll_uses_uniform_row_heights`）；`make verify`（101 tests）通过并更新安装重启（PID 180572）。
+- 2026-12-20：按用户要求将全局唤起快捷键从 `Super+Shift+V` 统一改为 `Super+V`：扩展 schema 默认值改为 `['<Super>v']`，安装脚本冲突告警/提示与 `scripts/test-install-gnome.sh`（新增 schema 默认值断言）同步，更新 README/规格/交付文档当前口径（历史真机证据保留原 `Super+Shift+V` 记录）；`make test-install-gnome`、`make test-gnome-isolated` 通过，重新安装并重载扩展，真实会话注入 `super+v` 可打开面板。
+- 2026-12-20：按真机复验反馈完善图片悬停预览：`PreviewLayout` 按原图宽高比自适应卡片尺寸（外框最大宽 420px、图片区最大高 340px、最小卡片宽 220px），并按悬停行上/下可用空间选边与收缩，确保不遮挡悬停行与操作按钮；新增 2 个布局单测与 1 个悬停组件测试，同步 `30-ui.md`、MOD-003 证据；`make verify`（104 tests）通过；用户确认真实会话视觉复验通过（MOD-003 E6），并确认物理 `Super+V` 复验通过（MOD-004 E5）。
+- 2026-12-20：旧项目 `clip-board` 扩展方案文档蒸馏到 `docs/research/study-legacy-clip-board.md`（GNOME 剪贴板机制与坑、方案一/二演进、隔离测试方法、E2E 诊断）；研究索引已同步。

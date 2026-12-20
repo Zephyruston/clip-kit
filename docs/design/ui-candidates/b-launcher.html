@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clip-kit UI 候选 B · 启动器（Launcher）</title>
+<link rel="stylesheet" href="shared/stage.css">
+<style>
+  /* 候选 B：启动器风格（Spotlight / Raycast 一类）—— 大搜索框、单列、序号即快选键、
+     右侧悬停预览卡、键帽提示。窗口改为 620×560（更宽更矮）。 */
+  .launcher {
+    --bg: rgba(24, 24, 28, 0.97);
+    --surface: rgba(255, 255, 255, 0.055);
+    --hover: rgba(255, 255, 255, 0.06);
+    --fg: #f4f4f7;
+    --dim: rgba(244, 244, 247, 0.56);
+    --faint: rgba(244, 244, 247, 0.34);
+    --border: rgba(255, 255, 255, 0.08);
+    --accent: #8b7cf6;
+    --accent-soft: rgba(139, 124, 246, 0.17);
+    --pin: #f6d32d;
+    --danger: #ff7a85;
+    --success: #4ade80;
+
+    width: 620px;
+    height: 560px;
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    font: 14px/1.45 "Inter", "Noto Sans", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .launcher :is(button, input) {
+    font: inherit;
+    color: inherit;
+  }
+
+  .launcher button {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .launcher .ic {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  /* 搜索栏 */
+  .launcher .searchbar {
+    flex: none;
+    height: 60px;
+    padding: 0 12px 0 18px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: inset 0 -1px var(--border);
+  }
+
+  .launcher .searchbar .glyph {
+    margin-right: 2px;
+    color: var(--accent);
+  }
+
+  .launcher .searchbar .glyph .ic {
+    width: 20px;
+    height: 20px;
+  }
+
+  .launcher .searchbar input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    background: none;
+    border: 0;
+    outline: 0;
+    font-family: inherit;
+    font-size: 17px;
+    font-weight: 500;
+    caret-color: var(--accent);
+  }
+
+  .launcher .searchbar input::placeholder {
+    color: var(--faint);
+    font-weight: 400;
+  }
+
+  .launcher .search-clear {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .launcher .search-clear:hover {
+    background: var(--hover);
+  }
+
+  .launcher .seg {
+    flex: none;
+    display: flex;
+    padding: 2px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .launcher .seg button {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .launcher .seg button:hover {
+    color: var(--fg);
+  }
+
+  .launcher .seg button.active {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--fg);
+  }
+
+  .launcher .icon-btn {
+    flex: none;
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .launcher .icon-btn:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+
+  .launcher .clear {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    width: auto;
+    padding: 0 8px;
+  }
+
+  .launcher .clear [data-ck="clear-label"] {
+    display: none;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .launcher[data-confirm="1"] .clear,
+  .launcher[data-confirm="1"] .clear:hover {
+    background: rgba(255, 122, 133, 0.16);
+    color: var(--danger);
+  }
+
+  .launcher[data-confirm="1"] .clear [data-ck="clear-label"] {
+    display: inline;
+  }
+
+  .launcher .clear-progress {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 3px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--danger);
+    transform-origin: left;
+    opacity: 0;
+  }
+
+  .launcher[data-confirm="1"] .clear-progress {
+    opacity: 1;
+  }
+
+  /* 离线横幅 */
+  .launcher .banner {
+    flex: none;
+    margin: 8px 12px 0;
+    min-height: 34px;
+    padding: 0 10px;
+    align-items: center;
+    gap: 8px;
+    border-radius: 9px;
+    background: rgba(255, 122, 133, 0.12);
+    font-size: 12.5px;
+    color: #ffb3ba;
+  }
+
+  /* 列表 */
+  .launcher .content {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    padding: 6px;
+  }
+
+  .launcher [data-ck="list"] {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+  }
+
+  .launcher .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 54px;
+    margin-bottom: 2px;
+    padding: 0 8px 0 6px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+
+  .launcher .row:hover:not(.selected) {
+    background: var(--hover);
+  }
+
+  .launcher .row.selected {
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+  .launcher .num {
+    flex: none;
+    width: 26px;
+    height: 24px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .launcher .row.selected .num {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .launcher .lead {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    background: var(--surface);
+    color: var(--dim);
+  }
+
+  .launcher .row .lead .ic {
+    width: 17px;
+    height: 17px;
+  }
+
+  .launcher .thumb {
+    width: 46px;
+    height: 34px;
+    border-radius: 7px;
+    object-fit: cover;
+    display: block;
+    background: #121215;
+  }
+
+  .launcher .row.kind-image .lead {
+    width: 46px;
+  }
+
+  .launcher .body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .launcher .t,
+  .launcher .s {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .launcher .t {
+    font-size: 14.5px;
+    font-weight: 500;
+  }
+
+  .launcher .s {
+    margin-top: 1px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .launcher .row.pinned .t::after {
+    content: "★";
+    margin-left: 7px;
+    font-size: 11px;
+    color: var(--pin);
+    vertical-align: 1px;
+  }
+
+  .launcher .acts {
+    flex: none;
+    display: flex;
+    gap: 2px;
+  }
+
+  .launcher .act {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+
+  .launcher .row:hover .act,
+  .launcher .row.selected .act,
+  .launcher .row.pinned .act.pin {
+    opacity: 1;
+  }
+
+  .launcher .act:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--fg);
+  }
+
+  .launcher .act.del:hover {
+    color: var(--danger);
+  }
+
+  .launcher .row.pinned .act.pin {
+    color: var(--pin);
+  }
+
+  .launcher mark {
+    background: var(--accent-soft);
+    color: inherit;
+    border-radius: 3px;
+  }
+
+  /* 空状态 / 无匹配 */
+  .launcher .state {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+  }
+
+  .launcher .state .ic {
+    width: 36px;
+    height: 36px;
+    margin-bottom: 6px;
+    color: var(--faint);
+  }
+
+  .launcher .state .h {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .launcher .state .p {
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+
+  /* 图片悬停预览：贴右缘的浮层卡片，放在被悬停行的另一侧（上/下由引擎决定） */
+  .launcher .preview {
+    position: absolute;
+    right: 14px;
+    z-index: 5;
+    width: 262px;
+    padding: 10px;
+    border-radius: 14px;
+    flex-direction: column;
+    gap: 8px;
+    background: #202024;
+    box-shadow: inset 0 0 0 1px var(--border), 0 24px 56px rgba(0, 0, 0, 0.6);
+    animation: preview-in 0.14s ease-out;
+    pointer-events: none;
+  }
+
+  .launcher[data-preview-pos="bottom"] .preview {
+    bottom: 10px;
+  }
+
+  .launcher[data-preview-pos="top"] .preview {
+    top: 10px;
+  }
+
+  @keyframes preview-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .launcher .preview .ph {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--faint);
+  }
+
+  .launcher .preview .ph b {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .launcher .preview img {
+    display: block;
+    width: 100%;
+    height: 150px;
+    object-fit: contain;
+    border-radius: 8px;
+    background: #131316;
+  }
+
+  .launcher .preview .cap {
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  /* 底部状态栏 */
+  .launcher .footer {
+    flex: none;
+    height: 40px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+    color: var(--dim);
+    box-shadow: inset 0 1px var(--border);
+  }
+
+  .launcher .status {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .launcher .status[data-kind="success"] {
+    color: var(--success);
+  }
+
+  .launcher .status[data-kind="error"] {
+    color: var(--danger);
+  }
+
+  .launcher .hints {
+    flex: none;
+    display: flex;
+    gap: 12px;
+    font-size: 11.5px;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+
+  .launcher .hints span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .launcher kbd {
+    display: inline-block;
+    min-width: 18px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 1px 0 rgba(0, 0, 0, 0.4);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <div class="window launcher" data-ck-root data-ext="online" data-title="候选 B · 启动器">
+    <div class="searchbar">
+      <span class="glyph" data-icon="search"></span>
+      <input data-ck="search" type="text" placeholder="搜索剪贴板历史…" spellcheck="false" autocomplete="off">
+      <button class="search-clear" data-ck="search-clear" data-icon="close" title="清除搜索"></button>
+      <div class="seg">
+        <button data-ck="filter" data-kind="all">全部</button>
+        <button data-ck="filter" data-kind="text">文本</button>
+        <button data-ck="filter" data-kind="image">图片</button>
+      </div>
+      <button class="icon-btn clear" data-ck="clear" title="清空未置顶项（需二次确认）">
+        <span data-icon="trash"></span><span data-ck="clear-label">清空</span>
+        <span class="clear-progress" data-ck="clear-progress"></span>
+      </button>
+      <button class="icon-btn" data-ck="close" data-icon="close" title="关闭（Esc）"></button>
+    </div>
+
+    <div class="banner" data-ck="offline">
+      <span data-icon="warning"></span>
+      <span>GNOME 扩展未连接，剪贴板记录已暂停</span>
+    </div>
+
+    <main class="content">
+      <div class="list" data-ck="list"></div>
+      <div class="state" data-ck="empty">
+        <span data-icon="clipboard"></span>
+        <div class="h">暂无历史记录</div>
+        <div class="p">去任意应用复制点内容试试</div>
+      </div>
+      <div class="state" data-ck="nomatch">
+        <span data-icon="search"></span>
+        <div class="h">无匹配结果</div>
+        <div class="p">换个关键词，或切回“全部”</div>
+      </div>
+      <div class="preview" data-ck="preview"></div>
+    </main>
+
+    <footer class="footer">
+      <span class="status" data-ck="status"></span>
+      <span class="hints">
+        <span><kbd>↑</kbd><kbd>↓</kbd>选择</span>
+        <span><kbd>Enter</kbd>写回</span>
+        <span><kbd>Del</kbd>删除</span>
+        <span><kbd>Ctrl</kbd><kbd>P</kbd>置顶</span>
+        <span><kbd>Alt</kbd><kbd>1–9</kbd>快选</span>
+        <span><kbd>Esc</kbd>关闭</span>
+      </span>
+    </footer>
+  </div>
+
+  <script src="shared/engine.js"></script>
+  <script>
+    CK.row = (it, ui) => {
+      const image = it.kind === 'image';
+      const lead = image
+        ? `<img class="thumb" src="${it.src}" alt="">`
+        : `<span class="lead">${CK.icon(it.icon)}</span>`;
+      const body = image
+        ? `<div class="t">${it.w} × ${it.h}</div><div class="s">${CK.imageMeta(it)}</div>`
+        : `<div class="t">${ui.query ? CK.hl(it.p1, ui.query) : CK.esc(it.p1)}</div><div class="s">${CK.textMeta(it, true)}</div>`;
+      return `<div class="row kind-${it.kind}${it.pinned ? ' pinned' : ''}${ui.selected ? ' selected' : ''}" data-ck-row="${it.id}" data-act="row">
+        <span class="num">${ui.quick || ''}</span>
+        ${lead}
+        <div class="body">${body}</div>
+        <div class="acts">
+          <button class="act pin" data-act="pin" data-id="${it.id}" title="置顶 / 取消置顶（Ctrl+P）">${CK.icon('star', '', it.pinned)}</button>
+          <button class="act del" data-act="delete" data-id="${it.id}" title="删除（Del）">${CK.icon('trash')}</button>
+        </div>
+      </div>`;
+    };
+
+    CK.preview = (it) => `
+      <div class="ph"><b>预览</b><span>${it.w}×${it.h}</span></div>
+      <img src="${it.src}" alt="">
+      <div class="cap">${it.format} · ${it.sizeLabel} · 点击或按 Enter 写回</div>`;
+
+    CK.boot();
+  </script>
+</body>
+</html>
+```

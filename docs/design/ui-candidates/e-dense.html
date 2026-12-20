@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clip-kit UI 候选 E · 高密度等宽（终端风）</title>
+<link rel="stylesheet" href="shared/stage.css">
+<style>
+  /* 候选 E：高密度等宽（终端 / TUI 风）—— 30px 行高、列对齐的元数据、类型标签着色、
+     反色选中行、ASCII 风按钮。480×620（比现状宽 40px 以容纳元数据列）。 */
+  .dense {
+    --bg: #0f1115;
+    --bar: #161a21;
+    --fg: #c8d0dc;
+    --dim: #7d8797;
+    --faint: #4b5566;
+    --border: #1f2530;
+    --hair: #171c25;
+    --accent: #ffb86c;
+    --accent-fg: #16130c;
+    --pin: #ffd43b;
+    --danger: #ff7a85;
+    --success: #9ece6a;
+    --c-text: #7aa2f7;
+    --c-image: #bb9af7;
+    --c-url: #7dcfff;
+    --c-code: #9ece6a;
+    --c-cmd: #e0af68;
+    --c-mail: #f7768e;
+
+    width: 480px;
+    height: 620px;
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+    border: 1px solid #262d3a;
+    font: 12px/1.4 "JetBrains Mono", "Noto Sans Mono", "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .dense :is(button, input) {
+    font: inherit;
+    color: inherit;
+  }
+
+  .dense button {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .dense .ic {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  /* 头部 */
+  .dense .header {
+    flex: none;
+    height: 30px;
+    padding: 0 8px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bar);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .dense .logo {
+    font-weight: 700;
+    color: var(--fg);
+  }
+
+  .dense .logo::before {
+    content: "▮";
+    margin-right: 6px;
+    color: var(--accent);
+  }
+
+  .dense .path {
+    color: var(--faint);
+  }
+
+  .dense .header .sp {
+    flex: 1;
+  }
+
+  .dense .tbtn {
+    position: relative;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+    color: var(--dim);
+    overflow: hidden;
+  }
+
+  .dense .tbtn::before {
+    content: "[";
+    margin-right: 3px;
+    color: var(--faint);
+  }
+
+  .dense .tbtn::after {
+    content: "]";
+    margin-left: 3px;
+    color: var(--faint);
+  }
+
+  .dense .tbtn:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--fg);
+  }
+
+  .dense[data-confirm="1"] .tbtn.clear,
+  .dense[data-confirm="1"] .tbtn.clear:hover {
+    background: rgba(255, 122, 133, 0.16);
+    color: var(--danger);
+  }
+
+  .dense .clear-progress {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    bottom: 1px;
+    height: 2px;
+    background: var(--danger);
+    transform-origin: left;
+    opacity: 0;
+  }
+
+  .dense[data-confirm="1"] .clear-progress {
+    opacity: 1;
+  }
+
+  /* 搜索与过滤 */
+  .dense .search {
+    flex: none;
+    height: 32px;
+    padding: 0 8px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .dense .search .prompt {
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .dense .search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    background: none;
+    border: 0;
+    outline: 0;
+    font-size: 13px;
+    caret-color: var(--accent);
+  }
+
+  .dense .search input::placeholder {
+    color: var(--faint);
+  }
+
+  .dense .search-clear {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .dense .search-clear:hover {
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .dense .filters {
+    flex: none;
+    height: 28px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+  }
+
+  .dense .fbtn {
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--dim);
+  }
+
+  .dense .fbtn:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--fg);
+  }
+
+  .dense .fbtn.active {
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 700;
+  }
+
+  .dense .fbtn .n {
+    font-weight: 400;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dense .fbtn.active .n {
+    color: var(--accent-fg);
+    opacity: 0.75;
+  }
+
+  /* 离线横幅 */
+  .dense .banner {
+    flex: none;
+    margin: 6px 8px 0;
+    min-height: 26px;
+    padding: 0 8px;
+    align-items: center;
+    gap: 8px;
+    border-left: 3px solid var(--danger);
+    border-radius: 4px;
+    background: rgba(255, 122, 133, 0.08);
+    font-size: 11px;
+    color: #ffb8bd;
+  }
+
+  .dense .banner .ic {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* 列表 */
+  .dense .content {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+
+  .dense [data-ck="list"] {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+  }
+
+  .dense .row {
+    display: grid;
+    grid-template-columns: 22px 46px minmax(0, 1fr) 96px 44px;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 8px 0 6px;
+    border-bottom: 1px solid var(--hair);
+    cursor: pointer;
+  }
+
+  .dense .row:hover:not(.selected) {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .dense .row.selected {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .dense .num,
+  .dense .m {
+    font-size: 11px;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+
+  .dense .num {
+    text-align: center;
+  }
+
+  .dense .tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  .dense .row.type-text .tag {
+    color: var(--c-text);
+  }
+
+  .dense .row.type-image .tag {
+    color: var(--c-image);
+  }
+
+  .dense .row.type-url .tag {
+    color: var(--c-url);
+  }
+
+  .dense .row.type-code .tag {
+    color: var(--c-code);
+  }
+
+  .dense .row.type-cmd .tag {
+    color: var(--c-cmd);
+  }
+
+  .dense .row.type-mail .tag {
+    color: var(--c-mail);
+  }
+
+  .dense .pv {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .dense .pv .txt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dense .pv .sub {
+    color: var(--dim);
+    font-size: 11px;
+  }
+
+  .dense .thumb {
+    width: 20px;
+    height: 20px;
+    border-radius: 3px;
+    object-fit: cover;
+    display: block;
+    flex: none;
+    background: #0a0b0e;
+  }
+
+  .dense .row.selected :is(.num, .m, .tag, .pv .sub, .act) {
+    color: var(--accent-fg);
+  }
+
+  .dense .acts {
+    display: flex;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+
+  .dense .act {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+    opacity: 0;
+  }
+
+  .dense .act .ic {
+    width: 12px;
+    height: 12px;
+  }
+
+  .dense .row:hover .act,
+  .dense .row.selected .act,
+  .dense .row.pinned .act.pin {
+    opacity: 1;
+  }
+
+  .dense .act:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .dense .row.pinned:not(.selected) .act.pin {
+    color: var(--pin);
+  }
+
+  .dense mark {
+    background: rgba(255, 184, 108, 0.3);
+    color: inherit;
+  }
+
+  /* 空状态 / 无匹配 */
+  .dense .state {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .dense .state .h::before {
+    content: "-- ";
+    color: var(--faint);
+  }
+
+  .dense .state .h::after {
+    content: " --";
+    color: var(--faint);
+  }
+
+  .dense .state .p {
+    font-size: 11px;
+    color: var(--faint);
+  }
+
+  /* 图片悬停预览：带外框的 TUI 面板，贴右上/右下（由引擎按悬停行位置决定） */
+  .dense .preview {
+    position: absolute;
+    right: 10px;
+    z-index: 5;
+    width: 256px;
+    padding: 8px;
+    flex-direction: column;
+    gap: 6px;
+    background: var(--bg);
+    border: 1px solid #3b4557;
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+    pointer-events: none;
+  }
+
+  .dense[data-preview-pos="bottom"] .preview {
+    bottom: 10px;
+  }
+
+  .dense[data-preview-pos="top"] .preview {
+    top: 10px;
+  }
+
+  .dense .preview .ph {
+    font-size: 10.5px;
+    color: var(--accent);
+  }
+
+  .dense .preview img {
+    display: block;
+    width: 100%;
+    height: 150px;
+    object-fit: contain;
+    background: #0a0b0e;
+  }
+
+  .dense .preview .cap {
+    font-size: 10.5px;
+    color: var(--dim);
+  }
+
+  /* 底部状态栏 */
+  .dense .footer {
+    flex: none;
+    height: 30px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--bar);
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--dim);
+  }
+
+  .dense .status {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dense .status[data-kind="success"] {
+    color: var(--success);
+  }
+
+  .dense .status[data-kind="error"] {
+    color: var(--danger);
+  }
+
+  .dense .hints {
+    flex: none;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+
+  .dense .hints b {
+    margin-left: 8px;
+    color: var(--dim);
+    font-weight: 400;
+  }
+</style>
+</head>
+<body>
+  <div class="window dense" data-ck-root data-ext="online" data-title="候选 E · 高密度等宽">
+    <header class="header">
+      <span class="logo">clip-kit</span>
+      <span class="path">~/history</span>
+      <span class="sp"></span>
+      <button class="tbtn clear" data-ck="clear" title="清空未置顶项（需二次确认）">
+        <span data-ck="clear-label">清空</span>
+        <span class="clear-progress" data-ck="clear-progress"></span>
+      </button>
+      <button class="tbtn" data-ck="close" title="关闭（Esc）">esc</button>
+    </header>
+
+    <div class="search">
+      <span class="prompt">/</span>
+      <input data-ck="search" type="text" placeholder="搜索剪贴板…" spellcheck="false" autocomplete="off">
+      <button class="search-clear" data-ck="search-clear" data-icon="close" title="清除搜索"></button>
+    </div>
+
+    <div class="filters">
+      <button class="fbtn" data-ck="filter" data-kind="all">全部 <span class="n" data-ck="count-all"></span></button>
+      <button class="fbtn" data-ck="filter" data-kind="text">文本 <span class="n" data-ck="count-text"></span></button>
+      <button class="fbtn" data-ck="filter" data-kind="image">图片 <span class="n" data-ck="count-image"></span></button>
+    </div>
+
+    <div class="banner" data-ck="offline">
+      <span data-icon="warning"></span>
+      <span>GNOME 扩展未连接，剪贴板记录已暂停</span>
+    </div>
+
+    <main class="content">
+      <div class="list" data-ck="list"></div>
+      <div class="state" data-ck="empty">
+        <div class="h">暂无历史记录</div>
+        <div class="p">去任意应用复制点内容试试</div>
+      </div>
+      <div class="state" data-ck="nomatch">
+        <div class="h">无匹配结果</div>
+        <div class="p">换个关键词，或切回“全部”</div>
+      </div>
+      <div class="preview" data-ck="preview"></div>
+    </main>
+
+    <footer class="footer">
+      <span class="status" data-ck="status"></span>
+      <span class="hints"><b>↑↓</b> 选择 <b>⏎</b> 写回 <b>del</b> 删除 <b>^P</b> 置顶 <b>a1-9</b> 快选 <b>esc</b> 关闭</span>
+    </footer>
+  </div>
+
+  <script src="shared/engine.js"></script>
+  <script>
+    const TAG = { text: 'TXT', image: 'IMG', url: 'URL', mail: 'MAIL', cmd: 'CMD', code: 'CODE' };
+    const compactBytes = (label) => label.replace(' ', '');
+
+    CK.row = (it, ui) => {
+      const image = it.kind === 'image';
+      const pv = image
+        ? `<img class="thumb" src="${it.src}" alt=""><span class="sub">${it.format} ${compactBytes(it.sizeLabel)}</span>`
+        : `<span class="txt">${ui.query ? CK.hl(it.p1, ui.query) : CK.esc(it.p1)}</span>`;
+      const m = image
+        ? `${it.w}x${it.h}·${it.ctime}`
+        : `${it.lines}L·${compactBytes(it.sizeLabel)}·${it.ctime}`;
+      return `<div class="row kind-${it.kind} type-${it.type}${it.pinned ? ' pinned' : ''}${ui.selected ? ' selected' : ''}" data-ck-row="${it.id}" data-act="row">
+        <span class="num">${ui.quick || ''}</span>
+        <span class="tag">${TAG[it.type]}</span>
+        <span class="pv">${pv}</span>
+        <span class="m">${m}</span>
+        <span class="acts">
+          <button class="act pin" data-act="pin" data-id="${it.id}" title="置顶 / 取消置顶（Ctrl+P）">${CK.icon('star', '', it.pinned)}</button>
+          <button class="act del" data-act="delete" data-id="${it.id}" title="删除（Del）">${CK.icon('close')}</button>
+        </span>
+      </div>`;
+    };
+
+    CK.preview = (it) => `
+      <div class="ph">── img ── ${it.w}x${it.h}</div>
+      <img src="${it.src}" alt="">
+      <div class="cap">${it.format} · ${it.sizeLabel} · enter 写回</div>`;
+
+    CK.boot();
+  </script>
+</body>
+</html>

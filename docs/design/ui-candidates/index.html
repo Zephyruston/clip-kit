@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clip-kit · 新 UI 候选（总览）</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    padding: 32px 40px 64px;
+    background: #0d1016;
+    color: #e6e9f0;
+    font: 14px/1.65 "Noto Sans", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1 {
+    margin: 0 0 6px;
+    font-size: 24px;
+  }
+
+  h2 {
+    margin: 40px 0 12px;
+    font-size: 18px;
+  }
+
+  .lead {
+    max-width: 960px;
+    margin: 0 0 24px;
+    color: #9aa4b6;
+  }
+
+  .lead code,
+  td code,
+  li code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    font: 12px "Noto Sans Mono", "Noto Sans Mono CJK SC", monospace;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 20px;
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px;
+    border-radius: 14px;
+    background: #141822;
+    border: 1px solid #232b3a;
+  }
+
+  .card h3 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .card h3 a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .card h3 a:hover {
+    text-decoration: underline;
+  }
+
+  .card .concept {
+    color: #9aa4b6;
+    font-size: 13px;
+  }
+
+  /* 缩略图槽位：固定高度、底对齐，保证同一行卡片的标题对齐 */
+  .shot {
+    height: 374px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+
+  /* 实时缩略：直接内嵌各候选页（?embed=1 隐藏演示控制条）；尺寸与缩放由页面脚本按卡片宽度计算 */
+  .thumb {
+    position: relative;
+    overflow: hidden;
+    border-radius: 10px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+  }
+
+  .thumb iframe {
+    display: block;
+    border: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+  }
+
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+  }
+
+  .tags span {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    font-size: 12px;
+    color: #b6c0d2;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  th,
+  td {
+    padding: 8px 10px;
+    border: 1px solid #232b3a;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  th {
+    background: #141822;
+    white-space: nowrap;
+  }
+
+  td:first-child {
+    color: #9aa4b6;
+    white-space: nowrap;
+  }
+
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 24px;
+  }
+
+  li {
+    margin: 3px 0;
+  }
+
+  .note {
+    padding: 12px 16px;
+    border-left: 3px solid #7aa2f7;
+    border-radius: 6px;
+    background: #141822;
+    color: #b6c0d2;
+    max-width: 960px;
+  }
+</style>
+</head>
+<body>
+  <h1>clip-kit · 新 UI 候选</h1>
+  <p class="lead">
+    5 个方向不同的候选，交互语义与现有面板保持一致（<code>↑↓ / Home / End / PageUp / PageDown</code> 导航、<code>Enter</code> 写回、
+    <code>Del</code> 删除、<code>Ctrl+P</code> 置顶、<code>Alt+1–9</code> 快选、<code>Esc</code> 关闭、清空二次确认 3 s 复位、写回成功后关闭）。
+    每个原型都能实际操作：点卡片标题单独打开，左下角“演示控制”可切换 <b>扩展离线</b>（离线横幅 + 写回失败）与 <b>空历史</b>。
+    下方的缩略图是实时内嵌。示例数据全部为合成内容。
+  </p>
+
+  <div class="grid">
+    <div class="card">
+      <div class="shot"><div class="thumb" data-w="440" data-h="620"><iframe src="a-adwaita.html?embed=1" loading="lazy" tabindex="-1"></iframe></div></div>
+      <h3><a href="a-adwaita.html" target="_blank">A · GNOME 原生风（Adwaita）</a></h3>
+      <div class="concept">贴近 GNOME HIG / libadwaita 深色：盒式列表、药丸切换组、平面按钮、键帽提示。尺寸不变，最“像系统自带”。</div>
+      <div class="tags"><span>440×620</span><span>低风险</span><span>行为不变</span></div>
+    </div>
+
+    <div class="card">
+      <div class="shot"><div class="thumb" data-w="620" data-h="560"><iframe src="b-launcher.html?embed=1" loading="lazy" tabindex="-1"></iframe></div></div>
+      <h3><a href="b-launcher.html" target="_blank">B · 启动器（Launcher）</a></h3>
+      <div class="concept">Spotlight / Raycast 一类：大搜索框、单列大字、序号即 <code>Alt+数字</code> 快选键，图片悬停时右侧浮出预览卡。</div>
+      <div class="tags"><span>620×560</span><span>低风险</span><span>搜索优先</span></div>
+    </div>
+
+    <div class="card">
+      <div class="shot"><div class="thumb" data-w="480" data-h="680"><iframe src="c-timeline.html?embed=1" loading="lazy" tabindex="-1"></iframe></div></div>
+      <h3><a href="c-timeline.html" target="_blank">C · 时间分组信息流</a></h3>
+      <div class="concept">按 置顶 / 最近 1 小时 / 24 小时内 / 更早 分组；文本卡片两行预览，图片卡片常显大缩略图，不用悬停就能看到图。</div>
+      <div class="tags"><span>480×680</span><span>中等工作量</span><span>内容优先</span></div>
+    </div>
+
+    <div class="card">
+      <div class="shot"><div class="thumb" data-w="860" data-h="540"><iframe src="d-master-detail.html?embed=1" loading="lazy" tabindex="-1"></iframe></div></div>
+      <h3><a href="d-master-detail.html" target="_blank">D · 双栏列表 + 详情</a></h3>
+      <div class="concept">左栏紧凑列表定位，右栏常驻显示选中项的完整文本或大图；<b>点击行只选中</b>，<code>Enter</code> / “写回”按钮才写回。</div>
+      <div class="tags"><span>860×540</span><span>中等工作量</span><span>行为有变化</span></div>
+    </div>
+
+    <div class="card">
+      <div class="shot"><div class="thumb" data-w="480" data-h="620"><iframe src="e-dense.html?embed=1" loading="lazy" tabindex="-1"></iframe></div></div>
+      <h3><a href="e-dense.html" target="_blank">E · 高密度等宽（终端风）</a></h3>
+      <div class="concept">TUI 风：30px 行高一屏约 16 条，列对齐的元数据，类型标签着色，反色选中行。键盘重度用户的取向。</div>
+      <div class="tags"><span>480×620</span><span>低风险</span><span>最高密度</span></div>
+    </div>
+  </div>
+
+  <h2>对比</h2>
+  <table>
+    <thead>
+      <tr><th>候选</th><th>视觉方向</th><th>一屏可见文本行</th><th>图片呈现</th><th>相对现状的行为变化</th><th>GPUI 移植要点</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>A · GNOME 原生</td>
+        <td>libadwaita 深色：卡片式列表、药丸切换、平面按钮</td>
+        <td>≈ 9</td>
+        <td>44×34 缩略图 + 底部悬停覆盖层（同现状）</td>
+        <td>无</td>
+        <td>低。结构与现状几乎一一对应，主要是样式与 SVG 图标</td>
+      </tr>
+      <tr>
+        <td>B · 启动器</td>
+        <td>启动器：大搜索框、留白、左侧强调条选中</td>
+        <td>≈ 8</td>
+        <td>46×34 缩略图 + 右侧浮层</td>
+        <td>无</td>
+        <td>低。行高 54、搜索栏内嵌切换组；预览改到右侧</td>
+      </tr>
+      <tr>
+        <td>C · 时间分组</td>
+        <td>信息流卡片：分组标题、两行预览、大图</td>
+        <td>≈ 6</td>
+        <td>卡片常显 128px 缩略图 + 悬停放大</td>
+        <td>无（多了分组与两行预览）</td>
+        <td>中。混合行高列表（分组头 / 文本卡 / 图片卡）；GPUI 0.3 的 <code>list</code> 无 sticky header，分组头随内容滚动</td>
+      </tr>
+      <tr>
+        <td>D · 双栏详情</td>
+        <td>文件管理器式 master-detail</td>
+        <td>左栏 ≈ 11</td>
+        <td>右栏常驻大图</td>
+        <td><b>点击行 = 选中</b>，Enter / 按钮写回</td>
+        <td>中。全文渲染要截断（原型取前 2000 字符）以保证帧时间；窗口宽 860</td>
+      </tr>
+      <tr>
+        <td>E · 高密度</td>
+        <td>TUI：等宽字体、列对齐、反色选中</td>
+        <td>≈ 16</td>
+        <td>20×20 缩略图 + 悬停外框面板</td>
+        <td>无</td>
+        <td>低。等宽 + CJK 等宽字体需在 GPUI 中按名加载；预览列约 32 个等宽字符</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>试用方法</h2>
+  <div class="cols">
+    <div>
+      <b>键位（五个候选一致）</b>
+      <ul>
+        <li><code>↑ ↓</code> 移动选中；<code>Home</code> / <code>End</code> 首 / 尾（搜索框为空时）；<code>PageUp</code> / <code>PageDown</code> 翻 8 项</li>
+        <li><code>Enter</code> 或点击行：写回并关闭（候选 D 为：点击选中，<code>Enter</code> 写回）</li>
+        <li><code>Del</code> 删除；<code>Ctrl+P</code> 置顶 / 取消置顶；<code>Alt+1…9</code> 快选写回</li>
+        <li><code>Esc</code> 关闭 → 画面提示重新打开（模拟 <code>Super+Shift+V</code>），重开后清空搜索并回到第一项</li>
+        <li>“清空”要点两次，3 秒内未确认自动复位（按钮上有倒计时条）</li>
+      </ul>
+    </div>
+    <div>
+      <b>看全所有状态</b>
+      <ul>
+        <li>左下角“扩展：离线”→ 顶部横幅 + 写回时错误 toast</li>
+        <li>左下角“数据：空历史”→ 空状态；输入不存在的词 → 无匹配状态</li>
+        <li>悬停图片行 → 预览；置顶 / 删除 / 清空 → toast</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>GPUI 移植说明</h2>
+  <div class="cols">
+    <div>
+      <b>五个候选共同需要</b>
+      <ul>
+        <li>图标：原型用内联 SVG；GPUI 侧需要新增一个 <code>AssetSource</code> + <code>svg()</code>（资源约 10 个 16px 线性图标），或退回 Unicode 字符。</li>
+        <li>按名使用系统字体（Cantarell / Noto Sans / Noto Sans Mono 及 CJK 回退）需 <code>add_fonts</code> 或字体族解析，spike 只验证过默认字体。</li>
+        <li>“悬停才出现”的操作按钮用 GPUI 的 <code>hover()</code> 样式 + <code>opacity</code> 实现。</li>
+        <li>原型里的过渡动画（淡入 100–180 ms）与吸顶分组标题仅用于浏览器预览：GPUI 没有 backdrop blur，也没有 sticky header，动画可用 <code>with_animation</code> 或直接省略。</li>
+      </ul>
+    </div>
+    <div>
+      <b>保持不变的部分</b>
+      <ul>
+        <li>状态机 <code>src/ui/state.rs</code>、键位、两步清空、写回 / 失焦关闭 / 自写回抑制逻辑都不需要改；改动集中在 <code>panel.rs</code> 的渲染与少量窗口尺寸。</li>
+        <li>剪贴板读写仍只走 GNOME 扩展；不新增依赖。</li>
+        <li>类型标签（链接 / 命令 / 代码 / 邮箱）是纯文本推断，移植时按 item id 缓存，和现有 <code>row_meta</code> 同一路径。</li>
+      </ul>
+    </div>
+  </div>
+
+  <p class="note">
+    选定方向后可以再微调：强调色、行高、窗口尺寸、某个候选的局部（例如“A 的列表 + B 的序号徽标”）都可以组合。
+  </p>
+
+  <script>
+    // 按卡片宽度计算每个缩略图的缩放比例（高度上限与 .shot 一致）
+    const fit = () => {
+      const MAX_HEIGHT = 374;
+      document.querySelectorAll('.thumb').forEach((thumb) => {
+        const w = Number(thumb.dataset.w);
+        const h = Number(thumb.dataset.h);
+        const scale = Math.min(thumb.parentElement.clientWidth / w, MAX_HEIGHT / h);
+        const frame = thumb.firstElementChild;
+        frame.style.width = w + 'px';
+        frame.style.height = h + 'px';
+        frame.style.transform = `scale(${scale})`;
+        thumb.style.width = Math.floor(w * scale) + 'px';
+        thumb.style.height = Math.floor(h * scale) + 'px';
+      });
+    };
+    fit();
+    addEventListener('resize', fit);
+  </script>
+</body>
+</html>

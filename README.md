@@ -1,0 +1,152 @@
+# clip-kit
+
+基于 Rust 与 GPUI 的 GNOME Wayland 剪贴板历史面板。轻量 GNOME Shell 扩展（`clip-kit@local`）负责系统集成，GPUI 桌面应用负责历史存储、搜索过滤与面板 UI。
+
+历史捕获、系统剪贴板写回与自回环抑制只通过 GNOME 扩展（`St.Clipboard` / `Meta.Selection`）完成，不调用 `wl-copy` / `wl-paste`，也不保留回退（面板搜索框内的文本编辑快捷键口径见 [99-key-decisions.md](docs/specs/99-key-decisions.md) D15）。
+
+```text
+复制文本/图片 ─▶ 扩展捕获 ─▶ 入库（去重 / 限额 / 缩略图）
+Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪贴板 ─▶ 手动 Ctrl+V 粘贴
+```
+
+## 功能
+
+- 自动捕获文本与 PNG/JPEG 图片：SHA-256 去重、最多保留 500 条、最长边超过 320 px 的图片生成缩略图
+- `Super+V` 唤起/关闭 480×620 无边框面板，居中到当前焦点显示器，失焦自动关闭
+- 中文搜索（支持 fcitx5 IME）、全部/文本/图片过滤及计数、类型标签（`TXT`/`IMG`/`URL`/`MAIL`/`CMD`/`CODE`）、搜索匹配高亮
+- 键盘与鼠标导航、置顶、删除、两步清空确认、缩略图与悬停大图自适应预览
+- `Enter` / 点击行 / `Alt+1..9` 写回选中条目，写回不新增、不重排历史
+- 扩展离线横幅与写回失败提示；单实例常驻；XDG autostart
+
+## 环境要求
+
+- **运行**：GNOME Shell 51 + Wayland 会话（当前仅支持 GNOME Wayland）
+- **构建**：Rust stable（edition 2024）、Make，以及 Linux GUI 构建依赖（Wayland/X11、fontconfig/freetype、EGL、xkbcommon 开发库；CI 使用的 Ubuntu 包列表见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）
+- **安装脚本**：`glib-compile-schemas`、`gsettings`、`python3`
+- **可选**：`uv`（`make setup` 通过 `uvx pre-commit` 安装 Git hooks）；`cargo-audit` 与 `cargo-deny`（`make tools` 安装，供 `make audit` 使用）
+
+## 安装（GNOME Wayland）
+
+```bash
+make setup                          # 安装 rustfmt/Clippy、拉取锁定依赖、安装 Git hooks（需要 uv）
+make build                          # 构建 release 二进制
+scripts/install-gnome.sh --dry-run  # 只读检查安装动作与旧 clip-board 冲突告警
+scripts/install-gnome.sh            # 安装二进制、扩展与 XDG autostart
+```
+
+安装脚本以当前用户身份运行，无需 root：
+
+- 二进制安装到 `~/.local/bin/clip-kit`
+- 扩展安装到 `~/.local/share/gnome-shell/extensions/clip-kit@local/` 并编译 schema
+- 自启动文件写入 `~/.config/autostart/clip-kit.desktop`
+- 只读检测旧 `clip-board` 扩展、autostart、进程与快捷键冲突并告警，不修改旧配置或数据
+- 可通过 `--binary <PATH>` 指定源二进制
+
+> [!IMPORTANT]
+> 安装或更新扩展后需注销并重新登录一次 GNOME 会话，让 GNOME Shell 加载 `clip-kit@local`。
+
+登录后 `clip-kit` 由 autostart 常驻，按 `Super+V` 打开/关闭面板。M0 不安装 D-Bus activation service：扩展热键不会自动拉起 app，app 未运行时只提示“剪贴板服务未运行”。
+
+卸载（移除扩展与 autostart，保留 `~/.local/bin/clip-kit` 与用户数据）：
+
+```bash
+scripts/install-gnome.sh --uninstall
+```
+
+## 使用
+
+面板打开后直接输入关键字搜索，用 `全部` / `文本` / `图片` 过滤。选中条目会经扩展写回系统剪贴板并关闭面板，随后在目标应用按 `Ctrl+V` 粘贴。
+
+| 操作 | 按键 / 鼠标 |
+| --- | --- |
+| 打开 / 关闭面板 | `Super+V`；`Esc`、关闭按钮或失焦自动关闭 |
+| 移动选中 | `↑` / `↓`、`Home` / `End`、`PageUp` / `PageDown`（每次 8 项） |
+| 写回并关闭 | `Enter`、点击行、`Alt+1`…`Alt+9`（前 9 条可见结果） |
+| 置顶 / 取消置顶 | `Ctrl+P` 或行内星标按钮 |
+| 删除选中条目 | `Del` 或行内 × 按钮 |
+| 清空未置顶条目 | `[清空]` 连续点击两次（3 秒内确认） |
+| 图片大图预览 | 悬停图片行 |
+
+搜索框支持 `Ctrl+A/C/X/V`、`Home`/`End` 与 fcitx5 IME；其中 `Ctrl+C/X/V` 是本地文本编辑快捷键，通过 GPUI/合成器剪贴板协议读写文本，不经过 GNOME 扩展。搜索框中复制出的文本可能被扩展按普通外部复制捕获为历史条目。
+
+### 命令行
+
+```bash
+clip-kit              # 启动常驻服务（无窗口）；已有实例时直接退出
+clip-kit --daemon     # 同上
+clip-kit toggle       # 切换运行中实例的面板
+clip-kit --version
+clip-kit --help
+```
+
+## 配置
+
+| 项 | 说明 |
+| --- | --- |
+| 全局快捷键 | 扩展 schema `org.gnome.shell.extensions.clip-kit` 的 `toggle-panel` 键（类型 `as`），默认 `['<Super>v']` |
+| `RUST_LOG` | 覆盖 tracing 日志过滤器；默认 `info,zbus=warn,tracing=warn` |
+| `XDG_DATA_HOME` | 数据目录基准（默认 `~/.local/share`），历史数据位于 `$XDG_DATA_HOME/clip-kit/` |
+| `XDG_RUNTIME_DIR` | 运行时目录基准，spool 位于 `$XDG_RUNTIME_DIR/clip-kit/spool/`（必需） |
+| `XDG_CONFIG_HOME` | 配置目录基准（默认 `~/.config`），安装脚本在其中写入 autostart |
+
+## 数据与隐私
+
+- 历史数据位于 `$XDG_DATA_HOME/clip-kit/`（默认 `~/.local/share/clip-kit/`），包含 `history.db` 与 `images/`；目录权限 0700、文件权限 0600
+- 捕获与写回通过一次性 spool 文件交接：`$XDG_RUNTIME_DIR/clip-kit/spool/`（0700/0600），使用后即删；启动/启用时清理超过 1 小时的残留
+- 日志只记录元信息，不包含剪贴板文本、搜索词或图片字节；`Content` 的 `Debug` 输出已脱敏
+- 内容限制：文本 ≤ 1 MB；图片 ≤ 30 MB 且不超过 1 亿像素；带 `x-kde-passwordManagerHint` 的剪贴板内容跳过捕获
+- 数据仅保存在本机，不提供网络同步或遥测
+
+## 开发
+
+```bash
+make setup   # rustfmt/Clippy + cargo fetch --locked + Git hooks
+make dev     # cargo run --locked
+make verify  # check + fmt-check + lint + test + build
+```
+
+`Cargo.lock` 需提交，所有构建与检查命令均使用 `--locked`。
+
+| 命令 | 用途 |
+| --- | --- |
+| `make fmt` / `make fmt-check` | 格式化 / 检查 rustfmt |
+| `make check` | 检查全部 target 和 feature |
+| `make lint` | 在全部 target 和 feature 上运行 Clippy（警告视为错误） |
+| `make test` | 运行全部测试 |
+| `make build` | 构建 release 二进制 |
+| `make verify` | `check` + `fmt-check` + `lint` + `test` + `build` |
+| `make tools` | 安装 `cargo-audit` 与 `cargo-deny` |
+| `make audit` / `make security` | 审计依赖漏洞、许可证与来源 |
+| `make test-gnome-isolated` | 隔离 headless GNOME Shell 桥接/CLI 测试（真实扩展、私有 session bus 与临时 XDG，不触碰真实会话） |
+| `make test-install-gnome` | 安装脚本隔离检查（dry-run、冲突告警、幂等、卸载、真实配置零改动） |
+| `bash scripts/demo-ui-cua-kit.sh` | 用 cua-kit 驱动 GPUI 面板 Demo（隔离 XDG 数据） |
+
+隔离测试与 UI Demo 依赖宿主 GNOME/桌面工具，所需命令见 [scripts/test-gnome-isolated.sh](scripts/test-gnome-isolated.sh)、[scripts/test-install-gnome.sh](scripts/test-install-gnome.sh) 与 [scripts/demo-ui-cua-kit.sh](scripts/demo-ui-cua-kit.sh) 头部。
+
+`make setup` / `make hooks` 通过 `uvx pre-commit` 安装 Git hooks：pre-commit 运行 rustfmt 与 Clippy，commit-msg 检查 Conventional Commits 和全英文提交信息，pre-push 运行测试。提交规范与提交前隐私检查见 [AGENTS.md](AGENTS.md)。
+
+## 目录
+
+```text
+src/                       核心库与进程入口（存储、worker、D-Bus bridge、spool、内容校验、UI 状态）
+src/ui/                    GPUI 面板（状态机、输入/IME、图片缓存、渲染与窗口运行时）
+extension/clip-kit@local/  GNOME Shell 51 扩展（捕获/写回、热键、面板激活与居中）
+scripts/                   安装脚本、隔离测试脚本与 cua-kit UI Demo
+examples/                  GPUI probe 窗口夹具
+tests/                     集成测试
+docs/                      规格、ADR、研究备忘、交付跟踪与 AI 上下文
+```
+
+## 相关文档
+
+- 规格索引与阅读顺序：[docs/specs/index.md](docs/specs/index.md)
+- 架构决策：[docs/adr/0002-gpui-gnome-extension-architecture.md](docs/adr/0002-gpui-gnome-extension-architecture.md)
+- 研究备忘：[docs/research/README.md](docs/research/README.md)
+- 交付状态与验收证据：[docs/delivery/README.md](docs/delivery/README.md)
+- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 安全政策：[SECURITY.md](SECURITY.md)
+- AI 协作入口：[AGENTS.md](AGENTS.md)、[docs/ai/context.md](docs/ai/context.md)、[docs/ai/workflow.md](docs/ai/workflow.md)
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 授权。

@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clip-kit UI 候选 A · GNOME 原生风（Adwaita）</title>
+<link rel="stylesheet" href="shared/stage.css">
+<style>
+  /* 候选 A：贴近 GNOME HIG / libadwaita 深色外观 —— 盒式列表、药丸切换组、平面按钮、键帽提示。
+     窗口尺寸与现状一致（440×620）。 */
+  .adwaita {
+    --bg: #1e1e22;
+    --bg-header: #2a2a2f;
+    --bg-card: rgba(255, 255, 255, 0.055);
+    --fg: #f6f5f4;
+    --dim: rgba(246, 245, 244, 0.64);
+    --faint: rgba(246, 245, 244, 0.42);
+    --border: rgba(255, 255, 255, 0.09);
+    --hairline: rgba(255, 255, 255, 0.06);
+    --hover: rgba(255, 255, 255, 0.07);
+    --accent: #3584e4;
+    --pin: #f6d32d;
+    --danger-text: #ff938c;
+    --success: #8ff0a4;
+
+    width: 440px;
+    height: 620px;
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+    font: 13.5px/1.45 "Cantarell", "Noto Sans", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .adwaita :is(button, input) {
+    font: inherit;
+    color: inherit;
+  }
+
+  .adwaita button {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .adwaita .ic {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  /* 头部 */
+  .adwaita .headerbar {
+    flex: none;
+    height: 46px;
+    padding: 0 8px 0 12px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    background: var(--bg-header);
+    box-shadow: inset 0 -1px rgba(0, 0, 0, 0.3);
+  }
+
+  .adwaita .headerbar .title {
+    grid-column: 2;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .adwaita .headerbar .actions {
+    grid-column: 3;
+    justify-self: end;
+    display: flex;
+    gap: 6px;
+  }
+
+  .adwaita .btn.flat {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .adwaita .btn.flat:hover {
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  .adwaita .btn.flat:active {
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .adwaita .btn.flat.icon {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+
+  .adwaita .btn.flat.clear {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .adwaita .btn.flat.clear .ic {
+    width: 15px;
+    height: 15px;
+  }
+
+  .adwaita[data-confirm="1"] .btn.flat.clear,
+  .adwaita[data-confirm="1"] .btn.flat.clear:hover {
+    background: #c01c1c;
+  }
+
+  .adwaita .clear-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: #fff;
+    transform-origin: left;
+    opacity: 0;
+  }
+
+  .adwaita[data-confirm="1"] .clear-progress {
+    opacity: 0.85;
+  }
+
+  /* 搜索 */
+  .adwaita .search {
+    flex: none;
+    margin: 10px 12px 0;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px 0 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.13);
+  }
+
+  .adwaita .search:focus-within {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+
+  .adwaita .search .ic {
+    color: var(--dim);
+  }
+
+  .adwaita .search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    background: none;
+    border: 0;
+    outline: 0;
+    font-size: 14px;
+    caret-color: var(--accent);
+  }
+
+  .adwaita .search input::placeholder {
+    color: var(--faint);
+  }
+
+  .adwaita .search-clear {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .adwaita .search-clear:hover {
+    background: var(--hover);
+  }
+
+  /* 类型切换 */
+  .adwaita .filters {
+    flex: none;
+    margin: 10px 12px 0;
+    display: flex;
+    align-items: center;
+  }
+
+  .adwaita .toggle-group {
+    display: flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .adwaita .toggle-group button {
+    height: 26px;
+    padding: 0 12px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+
+  .adwaita .toggle-group button:hover {
+    color: var(--fg);
+  }
+
+  .adwaita .toggle-group button.active {
+    background: rgba(255, 255, 255, 0.2);
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  }
+
+  .adwaita .toggle-group .ic {
+    width: 14px;
+    height: 14px;
+  }
+
+  .adwaita .toggle-group .n {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 离线横幅 */
+  .adwaita .banner {
+    flex: none;
+    margin: 10px 12px 0;
+    min-height: 34px;
+    padding: 0 10px;
+    align-items: center;
+    gap: 8px;
+    border-radius: 8px;
+    background: rgba(237, 51, 59, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(237, 51, 59, 0.4);
+    font-size: 12.5px;
+    color: #ffb3b8;
+  }
+
+  /* 列表 */
+  .adwaita .content {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    margin: 10px 12px;
+    display: flex;
+  }
+
+  .adwaita [data-ck="list"] {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    background: var(--bg-card);
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 1px var(--hairline);
+  }
+
+  .adwaita .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 46px;
+    padding: 0 8px 0 10px;
+    cursor: pointer;
+  }
+
+  .adwaita .row + .row {
+    box-shadow: inset 0 1px var(--hairline);
+  }
+
+  .adwaita .row:first-child {
+    border-radius: 12px 12px 0 0;
+  }
+
+  .adwaita .row:last-child {
+    border-radius: 0 0 12px 12px;
+  }
+
+  .adwaita .row:hover:not(.selected) {
+    background: var(--hover);
+  }
+
+  .adwaita .row.selected {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .adwaita .row .lead {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .adwaita .row .lead .ic {
+    width: 17px;
+    height: 17px;
+  }
+
+  .adwaita .row.kind-image .lead {
+    width: 44px;
+    height: 34px;
+  }
+
+  .adwaita .row .thumb {
+    width: 44px;
+    height: 34px;
+    border-radius: 5px;
+    object-fit: cover;
+    display: block;
+    background: rgba(0, 0, 0, 0.3);
+  }
+
+  .adwaita .row .body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .adwaita .row .t,
+  .adwaita .row .s {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .adwaita .row .s {
+    font-size: 11.5px;
+    color: var(--dim);
+  }
+
+  .adwaita .row.selected .s,
+  .adwaita .row.selected .lead {
+    color: rgba(255, 255, 255, 0.82);
+  }
+
+  .adwaita .row .act {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    opacity: 0;
+    transition: opacity 0.1s;
+  }
+
+  .adwaita .row:hover .act,
+  .adwaita .row.selected .act,
+  .adwaita .row.pinned .act.pin {
+    opacity: 1;
+  }
+
+  .adwaita .row .act:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .adwaita .row .act.pin {
+    color: var(--dim);
+  }
+
+  .adwaita .row.pinned .act.pin {
+    color: var(--pin);
+  }
+
+  .adwaita .row .act.del {
+    color: var(--danger-text);
+  }
+
+  .adwaita .row.selected .act.del {
+    color: #fff;
+  }
+
+  .adwaita mark {
+    background: rgba(246, 211, 45, 0.38);
+    color: inherit;
+    border-radius: 3px;
+  }
+
+  .adwaita .row.selected mark {
+    background: rgba(255, 255, 255, 0.3);
+  }
+
+  /* 空状态 / 无匹配 */
+  .adwaita .state {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+  }
+
+  .adwaita .state .ic {
+    width: 36px;
+    height: 36px;
+    margin-bottom: 6px;
+    color: var(--faint);
+  }
+
+  .adwaita .state .h {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .adwaita .state .p {
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+
+  /* 图片悬停预览 */
+  .adwaita .preview {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    z-index: 5;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 12px;
+    background: #2b2b30;
+    box-shadow: inset 0 0 0 1px var(--border), 0 12px 32px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+  }
+
+  .adwaita .preview img {
+    display: block;
+    width: 100%;
+    height: 190px;
+    object-fit: contain;
+    border-radius: 6px;
+    background: #111114;
+  }
+
+  /* 被悬停的图片行在列表下半时，预览翻到顶部 */
+  .adwaita[data-preview-pos="top"] .preview {
+    top: 8px;
+    bottom: auto;
+  }
+
+  .adwaita .preview .cap {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+
+  .adwaita .preview .cap b {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  /* 底部状态栏 */
+  .adwaita .footer {
+    flex: none;
+    height: 32px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--dim);
+    box-shadow: inset 0 1px var(--border);
+  }
+
+  .adwaita .status {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .adwaita .status[data-kind="success"] {
+    color: var(--success);
+  }
+
+  .adwaita .status[data-kind="error"] {
+    color: var(--danger-text);
+  }
+
+  .adwaita .hints {
+    flex: none;
+    display: flex;
+    gap: 10px;
+    font-size: 10.5px;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+
+  .adwaita .hints span {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .adwaita kbd {
+    display: inline-block;
+    padding: 1px 4px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 -1px rgba(0, 0, 0, 0.4);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+  <div class="window adwaita" data-ck-root data-ext="online" data-title="候选 A · GNOME 原生风">
+    <header class="headerbar">
+      <div class="title">剪贴板历史</div>
+      <div class="actions">
+        <button class="btn flat clear" data-ck="clear" title="清空未置顶项（需二次确认）">
+          <span data-icon="trash"></span><span data-ck="clear-label">清空</span>
+          <span class="clear-progress" data-ck="clear-progress"></span>
+        </button>
+        <button class="btn flat icon" data-ck="close" data-icon="close" title="关闭（Esc）"></button>
+      </div>
+    </header>
+
+    <div class="search">
+      <span data-icon="search"></span>
+      <input data-ck="search" type="text" placeholder="搜索剪贴板…" spellcheck="false" autocomplete="off">
+      <button class="search-clear" data-ck="search-clear" data-icon="close" title="清除搜索"></button>
+    </div>
+
+    <div class="filters">
+      <div class="toggle-group">
+        <button data-ck="filter" data-kind="all"><span data-icon="clipboard"></span>全部 <span class="n" data-ck="count-all"></span></button>
+        <button data-ck="filter" data-kind="text"><span data-icon="text"></span>文本 <span class="n" data-ck="count-text"></span></button>
+        <button data-ck="filter" data-kind="image"><span data-icon="image"></span>图片 <span class="n" data-ck="count-image"></span></button>
+      </div>
+    </div>
+
+    <div class="banner" data-ck="offline">
+      <span data-icon="warning"></span>
+      <span>GNOME 扩展未连接，剪贴板记录已暂停</span>
+    </div>
+
+    <main class="content">
+      <div class="list" data-ck="list"></div>
+      <div class="state" data-ck="empty">
+        <span data-icon="clipboard"></span>
+        <div class="h">暂无历史记录</div>
+        <div class="p">去任意应用复制点内容试试</div>
+      </div>
+      <div class="state" data-ck="nomatch">
+        <span data-icon="search"></span>
+        <div class="h">无匹配结果</div>
+        <div class="p">换个关键词，或切回“全部”</div>
+      </div>
+      <div class="preview" data-ck="preview"></div>
+    </main>
+
+    <footer class="footer">
+      <span class="status" data-ck="status"></span>
+      <span class="hints">
+        <span><kbd>Enter</kbd>写回</span>
+        <span><kbd>Del</kbd>删除</span>
+        <span><kbd>Ctrl</kbd><kbd>P</kbd>置顶</span>
+        <span><kbd>Alt</kbd><kbd>1–9</kbd>快选</span>
+        <span><kbd>Esc</kbd>关闭</span>
+      </span>
+    </footer>
+  </div>
+
+  <script src="shared/engine.js"></script>
+  <script>
+    CK.row = (it, ui) => {
+      const image = it.kind === 'image';
+      const lead = image
+        ? `<img class="thumb" src="${it.src}" alt="">`
+        : CK.icon(it.icon);
+      const body = image
+        ? `<div class="t">图片 · ${it.w}×${it.h}</div><div class="s">${CK.imageMeta(it)}</div>`
+        : `<div class="t">${ui.query ? CK.hl(it.p1, ui.query) : CK.esc(it.p1)}</div><div class="s">${CK.textMeta(it, false)}</div>`;
+      return `<div class="row kind-${it.kind}${it.pinned ? ' pinned' : ''}${ui.selected ? ' selected' : ''}" data-ck-row="${it.id}" data-act="row">
+        <span class="lead">${lead}</span>
+        <div class="body">${body}</div>
+        <button class="act pin" data-act="pin" data-id="${it.id}" title="置顶 / 取消置顶（Ctrl+P）">${CK.icon('star', '', it.pinned)}</button>
+        <button class="act del" data-act="delete" data-id="${it.id}" title="删除（Del）">${CK.icon('trash')}</button>
+      </div>`;
+    };
+
+    CK.preview = (it) => `
+      <img src="${it.src}" alt="">
+      <div class="cap"><span><b>${it.w}×${it.h}</b> · ${it.format} · ${it.sizeLabel}</span><span>点击或按 Enter 写回</span></div>`;
+
+    CK.boot();
+  </script>
+</body>
+</html>
