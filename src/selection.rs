@@ -20,6 +20,14 @@ impl KindFilter {
             Self::Image => item.kind == ItemKind::Image,
         }
     }
+
+    pub fn item_kind(self) -> Option<ItemKind> {
+        match self {
+            Self::All => None,
+            Self::Text => Some(ItemKind::Text),
+            Self::Image => Some(ItemKind::Image),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]

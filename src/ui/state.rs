@@ -3,13 +3,14 @@
 //! This module has no GPUI dependency so navigation, filtering, two-step
 //! clear, write-back debounce and toast state can be unit tested directly.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crate::selection::{
     FilterState, KindFilter, filter_indices_cached, index_of_id, lower_search_texts,
 };
-use crate::store::ItemView;
+use crate::store::{ItemKind, ItemView};
 
 pub const CLEAR_CONFIRM_WINDOW: Duration = Duration::from_secs(3);
 pub const TOAST_DURATION: Duration = Duration::from_secs(2);
@@ -42,7 +43,7 @@ pub enum ClearClickOutcome {
     Confirm,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum PendingReload {
     Pin {
         target_id: i64,
@@ -57,7 +58,14 @@ enum PendingReload {
         target_id: i64,
         keep_id: i64,
     },
-    Clear,
+    DeleteBatch {
+        target_ids: Vec<i64>,
+        keep_id: Option<i64>,
+        old_index: usize,
+    },
+    Clear {
+        kind: Option<ItemKind>,
+    },
 }
 
 /// Panel view state. Fields mirror the specification; all user-visible strings
@@ -71,6 +79,8 @@ pub struct PanelUiState {
     pub toast: Option<Toast>,
     pub ext_online: bool,
     pub write_in_flight: Option<WriteInFlight>,
+    multi_selected: BTreeSet<i64>,
+    multi_anchor: Option<i64>,
     toast_seq: u64,
     pending_reload: Option<PendingReload>,
     lowered_texts: Option<Vec<String>>,
@@ -92,6 +102,8 @@ impl PanelUiState {
             toast: None,
             ext_online,
             write_in_flight: None,
+            multi_selected: BTreeSet::new(),
+            multi_anchor: None,
             toast_seq: 0,
             pending_reload: None,
             lowered_texts: None,
@@ -106,6 +118,8 @@ impl PanelUiState {
         self.confirm_clear_until = None;
         self.toast = None;
         self.write_in_flight = None;
+        self.multi_selected.clear();
+        self.multi_anchor = None;
         self.pending_reload = None;
         self.lowered_texts = None;
     }
@@ -133,13 +147,131 @@ impl PanelUiState {
     }
 
     pub fn set_query(&mut self, query: impl Into<String>) {
+        let query = query.into();
+        if query != self.filter.query {
+            self.clear_multi_selection();
+            self.confirm_clear_until = None;
+        }
         self.filter.set_query(query);
         self.recompute_filtered();
     }
 
     pub fn set_kind(&mut self, kind: KindFilter) {
+        if kind != self.filter.kind {
+            self.clear_multi_selection();
+            self.confirm_clear_until = None;
+        }
         self.filter.set_kind(kind);
         self.recompute_filtered();
+    }
+
+    pub fn multi_count(&self) -> usize {
+        self.multi_selected.len()
+    }
+
+    pub fn is_multi_selected(&self, id: i64) -> bool {
+        self.multi_selected.contains(&id)
+    }
+
+    pub fn has_multi_selection(&self) -> bool {
+        !self.multi_selected.is_empty()
+    }
+
+    pub fn clear_multi_selection(&mut self) -> bool {
+        let had_selection = !self.multi_selected.is_empty();
+        self.multi_selected.clear();
+        self.multi_anchor = None;
+        had_selection
+    }
+
+    /// Ctrl+click toggles `id` in the multi-selection and moves the active row
+    /// to `filtered_index` without activating write-back.
+    pub fn ctrl_click_multi(&mut self, id: i64, filtered_index: usize) -> bool {
+        let Some(item) = self
+            .filtered_indices
+            .get(filtered_index)
+            .and_then(|index| self.items.get(*index))
+        else {
+            return false;
+        };
+        if item.id != id {
+            return false;
+        }
+        if !self.multi_selected.remove(&id) {
+            self.multi_selected.insert(id);
+        }
+        self.multi_anchor = Some(id);
+        self.filter.selected = filtered_index;
+        true
+    }
+
+    /// Shift+click selects the inclusive range from the last ctrl-click anchor
+    /// (or the active row) to `filtered_index`, replacing the multi-selection.
+    pub fn shift_click_multi(&mut self, filtered_index: usize) -> bool {
+        if filtered_index >= self.filtered_indices.len() {
+            return false;
+        }
+        let anchor_index = self
+            .multi_anchor
+            .and_then(|id| self.filtered_index_of_id(id))
+            .or_else(|| {
+                self.selected_id()
+                    .and_then(|id| self.filtered_index_of_id(id))
+            })
+            .unwrap_or(filtered_index);
+        let (start, end) = if anchor_index <= filtered_index {
+            (anchor_index, filtered_index)
+        } else {
+            (filtered_index, anchor_index)
+        };
+        self.multi_selected.clear();
+        for index in start..=end {
+            if let Some(item) = self
+                .filtered_indices
+                .get(index)
+                .and_then(|item_index| self.items.get(*item_index))
+            {
+                self.multi_selected.insert(item.id);
+            }
+        }
+        self.filter.selected = filtered_index;
+        true
+    }
+
+    /// Begin deleting all multi-selected visible rows; returns the target ids
+    /// in filtered order and records the selection intent for the reload.
+    pub fn begin_delete_multi(&mut self) -> Option<Vec<i64>> {
+        if self.pending_reload.is_some() || self.multi_selected.is_empty() {
+            return None;
+        }
+        let mut target_ids = Vec::new();
+        let mut old_index = None;
+        for (filtered_index, &item_index) in self.filtered_indices.iter().enumerate() {
+            let Some(item) = self.items.get(item_index) else {
+                continue;
+            };
+            if self.multi_selected.contains(&item.id) {
+                if old_index.is_none() {
+                    old_index = Some(filtered_index);
+                }
+                target_ids.push(item.id);
+            }
+        }
+        if target_ids.is_empty() {
+            return None;
+        }
+        let old_index = old_index.unwrap_or(0);
+        let keep_id = self
+            .selected_id()
+            .filter(|id| !self.multi_selected.contains(id));
+        self.pending_reload = Some(PendingReload::DeleteBatch {
+            target_ids: target_ids.clone(),
+            keep_id,
+            old_index,
+        });
+        self.multi_selected.clear();
+        self.multi_anchor = None;
+        Some(target_ids)
     }
 
     pub fn move_up(&mut self) {
@@ -231,7 +363,13 @@ impl PanelUiState {
                 .is_some_and(|item| item.pinned == *pinned),
             PendingReload::DeleteSelected { target_id, .. }
             | PendingReload::DeleteOther { target_id, .. } => self.item_by_id(*target_id).is_none(),
-            PendingReload::Clear => !self.items.iter().any(|item| !item.pinned),
+            PendingReload::DeleteBatch { target_ids, .. } => target_ids
+                .iter()
+                .all(|target_id| self.item_by_id(*target_id).is_none()),
+            PendingReload::Clear { kind } => !self
+                .items
+                .iter()
+                .any(|item| !item.pinned && kind.is_none_or(|kind| item.kind == kind)),
         }
     }
 
@@ -258,6 +396,13 @@ impl PanelUiState {
         self.recompute_filtered();
         let len = self.filtered_indices.len();
         self.filter.clamp(len);
+        self.multi_selected
+            .retain(|id| self.items.iter().any(|item| item.id == *id));
+        if let Some(anchor) = self.multi_anchor
+            && self.item_by_id(anchor).is_none()
+        {
+            self.multi_anchor = None;
+        }
 
         let Some(pending) = self.pending_reload.take() else {
             self.restore_selection(previous_selected_id, previous_selected);
@@ -288,10 +433,32 @@ impl PanelUiState {
                 self.restore_selection(Some(keep_id), previous_selected);
                 self.set_toast(ToastKind::Success, "已删除", now);
             }
-            PendingReload::Clear => {
+            PendingReload::DeleteBatch {
+                target_ids,
+                keep_id,
+                old_index,
+            } => {
+                if let Some(keep_id) = keep_id {
+                    self.restore_selection(Some(keep_id), old_index);
+                } else {
+                    self.filter.after_delete(old_index, len);
+                }
+                let message = if target_ids.len() > 1 {
+                    format!("已删除 {} 项", target_ids.len())
+                } else {
+                    "已删除".to_owned()
+                };
+                self.set_toast(ToastKind::Success, message, now);
+            }
+            PendingReload::Clear { kind } => {
                 self.filter.selected = 0;
                 self.filter.clamp(len);
-                self.set_toast(ToastKind::Success, "已清空未置顶项", now);
+                let message = match kind {
+                    None => "已清空全部未置顶项",
+                    Some(ItemKind::Text) => "已清空文本项",
+                    Some(ItemKind::Image) => "已清空图片项",
+                };
+                self.set_toast(ToastKind::Success, message, now);
             }
         }
     }
@@ -330,6 +497,10 @@ impl PanelUiState {
             return None;
         }
         self.item_by_id(target_id)?;
+        self.multi_selected.remove(&target_id);
+        if self.multi_anchor == Some(target_id) {
+            self.multi_anchor = None;
+        }
         if self.selected_id() == Some(target_id) {
             let old_index = self.filter.selected;
             self.pending_reload = Some(PendingReload::DeleteSelected {
@@ -360,7 +531,9 @@ impl PanelUiState {
     pub fn click_clear(&mut self, now: Instant) -> ClearClickOutcome {
         if self.confirm_clear_active(now) {
             self.confirm_clear_until = None;
-            self.pending_reload = Some(PendingReload::Clear);
+            self.pending_reload = Some(PendingReload::Clear {
+                kind: self.filter.kind.item_kind(),
+            });
             ClearClickOutcome::Confirm
         } else {
             let deadline = now + CLEAR_CONFIRM_WINDOW;
@@ -394,14 +567,18 @@ impl PanelUiState {
             "delete" => {
                 if matches!(
                     self.pending_reload,
-                    Some(PendingReload::DeleteSelected { .. } | PendingReload::DeleteOther { .. })
+                    Some(
+                        PendingReload::DeleteSelected { .. }
+                            | PendingReload::DeleteOther { .. }
+                            | PendingReload::DeleteBatch { .. }
+                    )
                 ) {
                     self.pending_reload = None;
                 }
                 self.set_toast(ToastKind::Error, "删除失败", now);
             }
             "clear_unpinned" => {
-                if matches!(self.pending_reload, Some(PendingReload::Clear)) {
+                if matches!(self.pending_reload, Some(PendingReload::Clear { .. })) {
                     self.pending_reload = None;
                 }
                 self.set_toast(ToastKind::Error, "清空失败", now);
@@ -954,7 +1131,7 @@ mod tests {
         state.set_items(vec![text_item(2, "b", true)], t0);
         assert_eq!(
             state.toast.as_ref().map(|t| t.text.as_str()),
-            Some("已清空未置顶项")
+            Some("已清空全部未置顶项")
         );
         assert_eq!(state.selected_id(), Some(2));
     }
@@ -1107,7 +1284,7 @@ mod tests {
         assert!(!state.has_pending_reload());
         assert_eq!(
             state.toast.as_ref().map(|t| t.text.as_str()),
-            Some("已清空未置顶项")
+            Some("已清空全部未置顶项")
         );
     }
 
@@ -1148,6 +1325,157 @@ mod tests {
         state.set_query("中文");
         assert_eq!(state.filtered_len(), 1);
         assert_eq!(state.selected_id(), Some(2));
+    }
+
+    #[test]
+    fn scoped_clear_tracks_active_filter_and_keeps_pinned_items() {
+        let now = Instant::now();
+        let mut state = PanelUiState::new(true);
+        state.set_items(
+            vec![
+                image_item(4, 10, 10, true),
+                image_item(3, 10, 10, false),
+                text_item(2, "pinned", true),
+                text_item(1, "plain", false),
+            ],
+            now,
+        );
+        state.set_kind(KindFilter::Text);
+        assert!(matches!(
+            state.click_clear(now),
+            ClearClickOutcome::Armed { .. }
+        ));
+        assert!(matches!(state.click_clear(now), ClearClickOutcome::Confirm));
+        // A stale list that still has unpinned text keeps the intent pending.
+        state.set_items(
+            vec![
+                image_item(4, 10, 10, true),
+                image_item(3, 10, 10, false),
+                text_item(2, "pinned", true),
+                text_item(1, "plain", false),
+            ],
+            now,
+        );
+        assert!(state.has_pending_reload());
+        state.set_items(
+            vec![
+                image_item(4, 10, 10, true),
+                image_item(3, 10, 10, false),
+                text_item(2, "pinned", true),
+            ],
+            now,
+        );
+        assert!(!state.has_pending_reload());
+        assert_eq!(
+            state.toast.as_ref().map(|t| t.text.as_str()),
+            Some("已清空文本项")
+        );
+
+        // Switching filters clears any armed confirmation.
+        state.set_kind(KindFilter::Image);
+        assert!(matches!(
+            state.click_clear(now),
+            ClearClickOutcome::Armed { .. }
+        ));
+        state.set_kind(KindFilter::All);
+        assert!(state.confirm_clear_until.is_none());
+        state.set_kind(KindFilter::Image);
+        assert!(matches!(
+            state.click_clear(now),
+            ClearClickOutcome::Armed { .. }
+        ));
+        assert!(matches!(state.click_clear(now), ClearClickOutcome::Confirm));
+        state.set_items(
+            vec![image_item(4, 10, 10, true), text_item(2, "pinned", true)],
+            now,
+        );
+        assert_eq!(
+            state.toast.as_ref().map(|t| t.text.as_str()),
+            Some("已清空图片项")
+        );
+        assert_eq!(state.selected_id(), Some(4));
+    }
+
+    #[test]
+    fn multi_select_tracks_ctrl_shift_ranges_and_batch_delete() {
+        let now = Instant::now();
+        let mut state = PanelUiState::new(true);
+        state.set_items(
+            vec![
+                text_item(5, "e", false),
+                text_item(4, "d", false),
+                text_item(3, "c", false),
+            ],
+            now,
+        );
+        assert!(state.ctrl_click_multi(5, 0));
+        assert_eq!(state.selected_id(), Some(5));
+        assert_eq!(state.multi_count(), 1);
+        assert!(state.is_multi_selected(5));
+        assert!(state.ctrl_click_multi(3, 2));
+        assert_eq!(state.selected_id(), Some(3));
+        assert_eq!(state.multi_count(), 2);
+        assert!(state.ctrl_click_multi(5, 0));
+        assert!(!state.is_multi_selected(5));
+        assert_eq!(state.multi_count(), 1);
+        assert!(!state.ctrl_click_multi(5, 9));
+
+        // Shift+click selects the range from the ctrl-click anchor.
+        assert!(state.shift_click_multi(1));
+        assert_eq!(state.multi_count(), 2);
+        assert!(state.is_multi_selected(5));
+        assert!(state.is_multi_selected(4));
+        assert!(state.shift_click_multi(2));
+        assert_eq!(state.multi_count(), 3);
+        assert!(state.is_multi_selected(3));
+
+        state.clear_multi_selection();
+        state.set_items(
+            vec![
+                text_item(5, "e", false),
+                text_item(4, "d", false),
+                image_item(3, 10, 10, false),
+            ],
+            now,
+        );
+        assert!(state.ctrl_click_multi(5, 0));
+        assert!(state.ctrl_click_multi(3, 2));
+        // Move the active row to an item outside the multi-selection.
+        state.home();
+        state.move_down();
+        assert_eq!(state.selected_id(), Some(4));
+        assert_eq!(state.begin_delete_multi(), Some(vec![5, 3]));
+        assert_eq!(state.multi_count(), 0);
+        assert!(state.has_pending_reload());
+        // A stale list keeps the batch deletion pending.
+        state.set_items(
+            vec![
+                text_item(5, "e", false),
+                text_item(4, "d", false),
+                image_item(3, 10, 10, false),
+            ],
+            now,
+        );
+        assert!(state.has_pending_reload());
+        state.set_items(vec![text_item(4, "d", false)], now);
+        assert!(!state.has_pending_reload());
+        assert_eq!(state.selected_id(), Some(4));
+        assert_eq!(
+            state.toast.as_ref().map(|t| t.text.as_str()),
+            Some("已删除 2 项")
+        );
+
+        // Filter/query changes cancel any pending multi-selection.
+        state.set_items(
+            vec![text_item(5, "e", false), image_item(3, 10, 10, false)],
+            now,
+        );
+        assert!(state.ctrl_click_multi(5, 0));
+        state.set_kind(KindFilter::Text);
+        assert_eq!(state.multi_count(), 0);
+        assert!(state.ctrl_click_multi(5, 0));
+        state.set_query("e");
+        assert_eq!(state.multi_count(), 0);
     }
 
     #[test]

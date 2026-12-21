@@ -18,7 +18,7 @@
 
 - 名称：`clip-kit`
 - 目标：基于 GPUI 的 GNOME Wayland 剪贴板历史桌面应用。
-- 形态：本地桌面应用（GPUI 面板 + GNOME Shell 扩展）；M0 功能已实现，当前处于 Phase 5 / MOD-004 真机验收前状态。
+- 形态：本地桌面应用（GPUI 面板 + GNOME Shell 扩展）；M0 功能已实现并全部验收为 verified，M1 保持 draft。
 - 默认栈：Rust 2024、GPUI（`gpui`）。
 - 入口：`src/main.rs`；可测试逻辑放在 `src/lib.rs` 及其模块中，集成测试位于 `tests/`。
 

@@ -11,10 +11,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity,
-    FocusHandle, Focusable, Font, FontWeight, HighlightStyle, ListAlignment, ListState, ObjectFit,
-    Render, SharedString, StyledText, Subscription, WeakEntity, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, div, img, list,
-    prelude::*, px, relative, rgb, rgba, size, svg,
+    FocusHandle, Focusable, Font, FontWeight, HighlightStyle, ListAlignment, ListState, Modifiers,
+    ObjectFit, Render, SharedString, StyledText, Subscription, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
+    actions, div, img, list, prelude::*, px, relative, rgb, rgba, size, svg,
 };
 
 use crate::bridge::APP_ID;
@@ -598,13 +598,39 @@ impl PanelView {
         cx.notify();
     }
 
-    /// Activate an item by id using its current filtered position.
-    ///
-    /// Used when the hover preview overlay covers the hovered image row; clicking
-    /// the overlay behaves like clicking that row instead of being swallowed.
-    fn activate_item_by_id(&mut self, item_id: i64, cx: &mut Context<Self>) {
+    fn handle_row_click(
+        &mut self,
+        filtered_index: usize,
+        item_id: i64,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        if modifiers.shift {
+            if self.state.shift_click_multi(filtered_index) {
+                cx.notify();
+            }
+            return;
+        }
+        if modifiers.control {
+            if self.state.ctrl_click_multi(item_id, filtered_index) {
+                cx.notify();
+            }
+            return;
+        }
+        self.state.clear_multi_selection();
+        self.activate_row(filtered_index, item_id, cx);
+    }
+
+    /// Activate or multi-select an item by id using its current filtered
+    /// position. Used when the hover preview overlay covers an image row.
+    fn handle_item_click_by_id(
+        &mut self,
+        item_id: i64,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(filtered_index) = self.state.filtered_index_of_id(item_id) {
-            self.activate_row(filtered_index, item_id, cx);
+            self.handle_row_click(filtered_index, item_id, modifiers, cx);
         }
     }
 
@@ -629,6 +655,22 @@ impl PanelView {
             return;
         };
         if self.worker_tx.send(CoreCommand::Delete { id }).is_err() {
+            let now = Instant::now();
+            self.state.abort_pending(now, "删除失败");
+            self.schedule_toast_expiry(cx);
+        }
+        cx.notify();
+    }
+
+    fn delete_multi_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(ids) = self.state.begin_delete_multi() else {
+            return;
+        };
+        if self
+            .worker_tx
+            .send(CoreCommand::DeleteMany { ids })
+            .is_err()
+        {
             let now = Instant::now();
             self.state.abort_pending(now, "删除失败");
             self.schedule_toast_expiry(cx);
@@ -711,7 +753,12 @@ impl PanelView {
             }
             ClearClickOutcome::Confirm => {
                 window.focus(&self.input_focus, cx);
-                if self.worker_tx.send(CoreCommand::ClearUnpinned).is_err() {
+                let kind = self.state.filter.kind.item_kind();
+                if self
+                    .worker_tx
+                    .send(CoreCommand::ClearUnpinned { kind })
+                    .is_err()
+                {
                     self.state.abort_pending(now, "清空失败");
                     self.schedule_toast_expiry(cx);
                 }
@@ -773,7 +820,9 @@ impl PanelView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(id) = self.state.selected_id() {
+        if self.state.multi_count() > 0 {
+            self.delete_multi_selected(cx);
+        } else if let Some(id) = self.state.selected_id() {
             self.delete_item_at(id, cx);
         }
     }
@@ -785,7 +834,11 @@ impl PanelView {
     }
 
     fn close_action(&mut self, _: &ClosePanel, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_panel(window, cx);
+        if self.state.clear_multi_selection() {
+            cx.notify();
+        } else {
+            self.close_panel(window, cx);
+        }
     }
 
     fn quick_select(&mut self, digit: usize, cx: &mut Context<Self>) {
@@ -858,15 +911,25 @@ fn stop_and_update(
     }
 }
 
+#[derive(Clone, Copy)]
+struct RowSelection {
+    selected: bool,
+    multi: bool,
+}
+
 fn render_row(
     weak: WeakEntity<PanelView>,
     filtered_index: usize,
     item: RowData,
-    selected: bool,
+    selection: RowSelection,
     thumbnail: Option<ImageEntry>,
     now_ms: i64,
     query: &str,
 ) -> AnyElement {
+    let RowSelection {
+        selected,
+        multi: multi_selected,
+    } = selection;
     let is_image = item.kind == ItemKind::Image;
     let item_id = item.id;
     let group_name = SharedString::from(format!("row-group-{item_id}"));
@@ -886,16 +949,23 @@ fn render_row(
         type_color(item.content_type)
     };
 
-    let quick_number = if filtered_index < 9 {
+    let quick_number = if multi_selected {
+        "●".to_owned()
+    } else if filtered_index < 9 {
         (filtered_index + 1).to_string()
     } else {
         String::new()
     };
+    let number_color = if multi_selected && !selected {
+        rgb(C_ACCENT)
+    } else {
+        secondary_color
+    };
     let number = div()
         .w(px(22.))
         .flex_none()
-        .text_size(px(11.))
-        .text_color(secondary_color)
+        .text_size(px(if multi_selected { 9. } else { 11. }))
+        .text_color(number_color)
         .text_center()
         .child(quick_number);
     let tag = div()
@@ -1104,10 +1174,12 @@ fn render_row(
         .cursor(CursorStyle::PointingHand)
         .bg(if selected {
             rgb(C_ACCENT)
+        } else if multi_selected {
+            rgba(0xffb86c4d)
         } else {
             rgba(0x00000000)
         })
-        .when(!selected, |this| {
+        .when(!selected && !multi_selected, |this| {
             this.hover(|style| style.bg(rgba(0xffffff0a)))
         })
         .child(number)
@@ -1138,10 +1210,11 @@ fn render_row(
     }
 
     let weak_click = weak;
-    row.on_click(move |_event, _window, cx| {
+    row.on_click(move |event, _window, cx| {
         if let Some(entity) = weak_click.upgrade() {
+            let modifiers = event.modifiers();
             entity.update(cx, |view, cx| {
-                view.activate_row(filtered_index, item_id, cx);
+                view.handle_row_click(filtered_index, item_id, modifiers, cx);
             });
         }
     })
@@ -1343,8 +1416,11 @@ fn preview_overlay(
     let ring = div()
         .id("preview-overlay")
         .debug_selector(|| "preview-overlay".to_owned())
-        .on_click(move |_event, _window, cx| {
-            stop_and_update(&weak, cx, |view, cx| view.activate_item_by_id(item_id, cx));
+        .on_click(move |event, _window, cx| {
+            let modifiers = event.modifiers();
+            stop_and_update(&weak, cx, |view, cx| {
+                view.handle_item_click_by_id(item_id, modifiers, cx);
+            });
         })
         .absolute()
         .right(px(PREVIEW_MARGIN))
@@ -1399,7 +1475,7 @@ impl Render for PanelView {
                 return div().into_any_element();
             };
             let app: &App = cx;
-            let (item, selected, thumbnail) = {
+            let (item, selected, multi_selected, thumbnail) = {
                 let view = entity.read(app);
                 let Some(&item_index) = view.state.filtered_indices.get(index) else {
                     return div().into_any_element();
@@ -1413,19 +1489,23 @@ impl Render for PanelView {
                     .selected
                     .min(view.state.filtered_indices.len().saturating_sub(1));
                 let selected = view.state.filtered_indices.get(selected_index) == Some(&item_index);
+                let multi_selected = view.state.is_multi_selected(source.id);
                 let thumbnail = if source.kind == ItemKind::Image {
                     Some(images.thumbnail_or_request(source.id, &source.thumb_path))
                 } else {
                     None
                 };
                 let row = view.row_data_for(source);
-                (row, selected, thumbnail)
+                (row, selected, multi_selected, thumbnail)
             };
             let element = render_row(
                 entity.downgrade(),
                 index,
                 item,
-                selected,
+                RowSelection {
+                    selected,
+                    multi: multi_selected,
+                },
                 thumbnail,
                 now_ms,
                 &list_query,
@@ -1477,6 +1557,7 @@ impl Render for PanelView {
         let empty_history = !has_items;
         let confirm_clear = self.state.confirm_clear_active(Instant::now());
         let selected_kind = self.state.filter.kind;
+        let multi_count = self.state.multi_count();
         let all_count = self.state.items.len();
         let text_count = self
             .state
@@ -1538,10 +1619,15 @@ impl Render for PanelView {
                 )
         };
 
+        let (clear_action_label, clear_confirm_label) = match selected_kind {
+            KindFilter::All => ("清空全部", "确认清空全部"),
+            KindFilter::Text => ("清空文本", "确认清空文本"),
+            KindFilter::Image => ("清空图片", "确认清空图片"),
+        };
         let clear_label = if confirm_clear {
-            "确认清空"
+            clear_confirm_label
         } else {
-            "清空"
+            clear_action_label
         };
         let clear_progress_id =
             SharedString::from(format!("clear-progress-{}", self.clear_arm_generation));
@@ -1693,6 +1779,8 @@ impl Render for PanelView {
             toast.text.clone()
         } else if self.state.write_in_flight.is_some() {
             "正在写回…".to_owned()
+        } else if multi_count > 0 {
+            format!("已选 {multi_count} 项")
         } else if self.state.filter.query.trim().is_empty()
             && self.state.filter.kind == KindFilter::All
         {
@@ -1707,6 +1795,7 @@ impl Render for PanelView {
         let status_color = match self.state.toast.as_ref().map(|toast| toast.kind) {
             Some(crate::ui::state::ToastKind::Error) => rgb(C_DANGER),
             Some(crate::ui::state::ToastKind::Success) => rgb(C_SUCCESS),
+            _ if multi_count > 0 => rgb(C_ACCENT),
             _ => rgb(C_DIM),
         };
 
@@ -1738,6 +1827,11 @@ impl Render for PanelView {
                 .child("GNOME 扩展未连接，剪贴板记录已暂停")
         });
 
+        let esc_label = if multi_count > 0 {
+            "取消多选"
+        } else {
+            "关闭"
+        };
         let hints = div()
             .flex_none()
             .flex()
@@ -1750,7 +1844,7 @@ impl Render for PanelView {
             .child(hint_pair("del", "删除"))
             .child(hint_pair("^P", "置顶"))
             .child(hint_pair("a1-9", "快选"))
-            .child(hint_pair("esc", "关闭"));
+            .child(hint_pair("esc", esc_label));
 
         let root = div()
             .key_context("Panel")
@@ -1970,12 +2064,16 @@ mod tests {
         cx.run_until_parked();
     }
 
-    fn click_center(cx: &mut VisualTestContext, selector: &'static str) {
+    fn click_center_with(cx: &mut VisualTestContext, selector: &'static str, modifiers: Modifiers) {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("missing debug bounds for {selector}"));
-        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.simulate_click(bounds.center(), modifiers);
         cx.run_until_parked();
+    }
+
+    fn click_center(cx: &mut VisualTestContext, selector: &'static str) {
+        click_center_with(cx, selector, Modifiers::default());
     }
 
     fn toast_text(cx: &VisualTestContext, view: &Entity<PanelView>) -> Option<String> {
@@ -2247,14 +2345,129 @@ mod tests {
         click_center(cx, "clear-history");
         assert!(view.read_with(cx, |view, _| view.state.confirm_clear_until.is_some()));
         click_center(cx, "clear-history");
-        assert!(matches!(harness.command(), CoreCommand::ClearUnpinned));
+        assert!(matches!(
+            harness.command(),
+            CoreCommand::ClearUnpinned {
+                kind: Some(ItemKind::Image)
+            }
+        ));
         assert!(view.read_with(cx, |view, _| view.state.has_pending_reload()));
 
         view.update(cx, |view, cx| {
             view.on_items_loaded(Vec::new(), cx);
         });
-        assert_eq!(toast_text(cx, &view).as_deref(), Some("已清空未置顶项"));
+        assert_eq!(toast_text(cx, &view).as_deref(), Some("已清空图片项"));
         draw(cx);
+    }
+
+    #[gpui::test]
+    fn panel_scoped_clear_command_follows_filter_and_switch_resets_arm(cx: &mut TestAppContext) {
+        let (harness, deps) = Harness::new(true);
+        let (view, cx) = open_panel(cx, deps);
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(vec![text_item(5, "text", false), image_item(3, false)], cx);
+        });
+        draw(cx);
+
+        click_center(cx, "filter-text");
+        draw(cx);
+        click_center(cx, "clear-history");
+        assert!(view.read_with(cx, |view, _| view.state.confirm_clear_until.is_some()));
+
+        // Changing filter resets the armed confirmation.
+        click_center(cx, "filter-image");
+        assert!(view.read_with(cx, |view, _| view.state.confirm_clear_until.is_none()));
+        draw(cx);
+        click_center(cx, "clear-history");
+        click_center(cx, "clear-history");
+        assert!(matches!(
+            harness.command(),
+            CoreCommand::ClearUnpinned {
+                kind: Some(ItemKind::Image)
+            }
+        ));
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(vec![text_item(5, "text", false)], cx);
+        });
+        assert_eq!(toast_text(cx, &view).as_deref(), Some("已清空图片项"));
+
+        click_center(cx, "filter-all");
+        draw(cx);
+        click_center(cx, "clear-history");
+        click_center(cx, "clear-history");
+        assert!(matches!(
+            harness.command(),
+            CoreCommand::ClearUnpinned { kind: None }
+        ));
+    }
+
+    #[gpui::test]
+    fn panel_modifier_click_multi_select_delete_and_escape(cx: &mut TestAppContext) {
+        let (harness, deps) = Harness::new(true);
+        let (view, cx) = open_panel(cx, deps);
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(
+                vec![
+                    text_item(5, "e", false),
+                    text_item(4, "d", false),
+                    text_item(3, "c", false),
+                ],
+                cx,
+            );
+        });
+        draw(cx);
+
+        let ctrl = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        click_center_with(cx, "row-5", ctrl);
+        assert!(
+            harness.core_rx.try_recv().is_err(),
+            "ctrl click must not write back"
+        );
+        assert_eq!(view.read_with(cx, |view, _| view.state.multi_count()), 1);
+        click_center_with(cx, "row-3", ctrl);
+        assert_eq!(view.read_with(cx, |view, _| view.state.multi_count()), 2);
+        assert!(harness.core_rx.try_recv().is_err());
+        click_center_with(cx, "row-4", shift);
+        assert_eq!(view.read_with(cx, |view, _| view.state.multi_count()), 2);
+        assert!(view.read_with(cx, |view, _| view.state.is_multi_selected(4)));
+        assert!(view.read_with(cx, |view, _| view.state.is_multi_selected(3)));
+        assert!(!view.read_with(cx, |view, _| view.state.is_multi_selected(5)));
+        draw(cx);
+
+        cx.simulate_keystrokes("delete");
+        assert!(matches!(
+            harness.command(),
+            CoreCommand::DeleteMany { ids } if ids == vec![4, 3]
+        ));
+        assert_eq!(view.read_with(cx, |view, _| view.state.multi_count()), 0);
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(vec![text_item(5, "e", false)], cx);
+        });
+        assert_eq!(toast_text(cx, &view).as_deref(), Some("已删除 2 项"));
+        draw(cx);
+
+        // Escape clears the multi-selection first, then closes on the next press.
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(vec![text_item(5, "e", false), text_item(4, "d", false)], cx);
+        });
+        draw(cx);
+        click_center_with(cx, "row-5", ctrl);
+        click_center_with(cx, "row-4", ctrl);
+        assert_eq!(view.read_with(cx, |view, _| view.state.multi_count()), 2);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(view.read_with(cx, |view, _| view.state.multi_count()), 0);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty());
     }
 
     #[gpui::test]

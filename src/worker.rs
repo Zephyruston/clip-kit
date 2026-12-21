@@ -10,7 +10,7 @@ use thiserror::Error;
 
 use crate::content::Content;
 use crate::spool::Spool;
-use crate::store::{InsertOutcome, ItemView, Store};
+use crate::store::{InsertOutcome, ItemKind, ItemView, Store};
 
 pub const SELF_WRITE_WINDOW: Duration = Duration::from_secs(3);
 pub const WRITE_GUARD_CAP: usize = 16;
@@ -41,7 +41,12 @@ pub enum CoreCommand {
     Delete {
         id: i64,
     },
-    ClearUnpinned,
+    DeleteMany {
+        ids: Vec<i64>,
+    },
+    ClearUnpinned {
+        kind: Option<ItemKind>,
+    },
     GetContent {
         id: i64,
         write_id: u64,
@@ -291,9 +296,26 @@ fn run_worker(mut store: Store, events: Sender<CoreEvent>, rx: Receiver<CoreComm
                     });
                 }
             },
-            CoreCommand::ClearUnpinned => match store.clear_unpinned() {
+            CoreCommand::DeleteMany { ids } => match store.delete_many(&ids) {
                 Ok(count) => {
-                    tracing::info!(event = "clear_unpinned", removed = count);
+                    tracing::info!(event = "delete_many", removed = count);
+                    let _ = events.send(CoreEvent::HistoryChanged);
+                }
+                Err(error) => {
+                    tracing::warn!(event = "delete_many_failed", error = %error);
+                    let _ = events.send(CoreEvent::OperationFailed {
+                        op: "delete",
+                        error: error.to_string(),
+                    });
+                }
+            },
+            CoreCommand::ClearUnpinned { kind } => match store.clear_unpinned(kind) {
+                Ok(count) => {
+                    tracing::info!(
+                        event = "clear_unpinned",
+                        removed = count,
+                        kind = kind.map(ItemKind::as_str).unwrap_or("all")
+                    );
                     let _ = events.send(CoreEvent::HistoryChanged);
                 }
                 Err(error) => {
@@ -586,7 +608,73 @@ mod tests {
             CoreEvent::OperationFailed { op: "delete", .. }
         ));
 
-        worker.send(CoreCommand::ClearUnpinned).unwrap();
+        worker
+            .send(CoreCommand::ClearUnpinned { kind: None })
+            .unwrap();
+        assert!(matches!(recv(&events_rx), CoreEvent::HistoryChanged));
+        worker.send(CoreCommand::LoadList { limit: 500 }).unwrap();
+        let items = match recv(&events_rx) {
+            CoreEvent::ListLoaded(items) => items,
+            _ => panic!("expected list"),
+        };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, bravo_id);
+
+        // Scoped clear: an unpinned text capture is removed while the pinned
+        // text item survives.
+        worker
+            .send(CoreCommand::Capture(CaptureJob {
+                content: Content::text("delta").unwrap(),
+                hint_write_id: 0,
+            }))
+            .unwrap();
+        assert!(matches!(recv(&events_rx), CoreEvent::HistoryChanged));
+        worker
+            .send(CoreCommand::ClearUnpinned {
+                kind: Some(ItemKind::Text),
+            })
+            .unwrap();
+        assert!(matches!(recv(&events_rx), CoreEvent::HistoryChanged));
+        worker.send(CoreCommand::LoadList { limit: 500 }).unwrap();
+        let items = match recv(&events_rx) {
+            CoreEvent::ListLoaded(items) => items,
+            _ => panic!("expected list"),
+        };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, bravo_id);
+
+        // Batch delete is atomic and tolerates duplicate ids.
+        worker
+            .send(CoreCommand::Capture(CaptureJob {
+                content: Content::text("echo").unwrap(),
+                hint_write_id: 0,
+            }))
+            .unwrap();
+        assert!(matches!(recv(&events_rx), CoreEvent::HistoryChanged));
+        worker.send(CoreCommand::LoadList { limit: 500 }).unwrap();
+        let items = match recv(&events_rx) {
+            CoreEvent::ListLoaded(items) => items,
+            _ => panic!("expected list"),
+        };
+        let echo_id = items
+            .iter()
+            .find(|item| item.text == "echo")
+            .expect("echo item")
+            .id;
+        worker
+            .send(CoreCommand::DeleteMany {
+                ids: vec![echo_id, 888_888],
+            })
+            .unwrap();
+        assert!(matches!(
+            recv(&events_rx),
+            CoreEvent::OperationFailed { op: "delete", .. }
+        ));
+        worker
+            .send(CoreCommand::DeleteMany {
+                ids: vec![echo_id, echo_id],
+            })
+            .unwrap();
         assert!(matches!(recv(&events_rx), CoreEvent::HistoryChanged));
         worker.send(CoreCommand::LoadList { limit: 500 }).unwrap();
         let items = match recv(&events_rx) {

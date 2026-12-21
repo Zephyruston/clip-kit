@@ -418,12 +418,14 @@ impl Store {
         Ok(())
     }
 
-    pub fn clear_unpinned(&mut self) -> Result<usize, StoreError> {
+    pub fn clear_unpinned(&mut self, kind: Option<ItemKind>) -> Result<usize, StoreError> {
+        let kind = kind.map(ItemKind::as_str);
         let paths: Vec<(String, String)> = {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT image_path, thumb_path FROM items WHERE pinned = 0")?;
-            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let mut stmt = self.conn.prepare(
+                "SELECT image_path, thumb_path FROM items
+                 WHERE pinned = 0 AND (?1 IS NULL OR kind = ?1)",
+            )?;
+            let rows = stmt.query_map(params![kind], |row| Ok((row.get(0)?, row.get(1)?)))?;
             let mut out = Vec::new();
             for row in rows {
                 out.push(row?);
@@ -431,7 +433,10 @@ impl Store {
             out
         };
         let tx = self.conn.transaction()?;
-        let removed = tx.execute("DELETE FROM items WHERE pinned = 0", [])?;
+        let removed = tx.execute(
+            "DELETE FROM items WHERE pinned = 0 AND (?1 IS NULL OR kind = ?1)",
+            params![kind],
+        )?;
         tx.commit()?;
         for (image_path, thumb_path) in paths {
             remove_owned_file(&self.dir, &image_path);
@@ -439,6 +444,38 @@ impl Store {
         }
         self.cleanup_orphans();
         Ok(removed)
+    }
+
+    pub fn delete_many(&mut self, ids: &[i64]) -> Result<usize, StoreError> {
+        let mut seen = HashSet::new();
+        let unique: Vec<i64> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction()?;
+        let mut paths = Vec::with_capacity(unique.len());
+        {
+            let mut lookup =
+                tx.prepare("SELECT image_path, thumb_path FROM items WHERE id = ?1")?;
+            let mut remove = tx.prepare("DELETE FROM items WHERE id = ?1")?;
+            for &id in &unique {
+                let pair: Option<(String, String)> = lookup
+                    .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?;
+                let Some(pair) = pair else {
+                    return Err(StoreError::NotFound(id));
+                };
+                remove.execute([id])?;
+                paths.push(pair);
+            }
+        }
+        tx.commit()?;
+        for (image_path, thumb_path) in paths {
+            remove_owned_file(&self.dir, &image_path);
+            remove_owned_file(&self.dir, &thumb_path);
+        }
+        self.cleanup_orphans();
+        Ok(unique.len())
     }
 
     pub fn set_pinned(&mut self, id: i64, pinned: bool) -> Result<(), StoreError> {
@@ -1284,7 +1321,7 @@ mod tests {
             .clone();
         store.set_pinned(text_item.id, true).unwrap();
 
-        let cleared = store.clear_unpinned().unwrap();
+        let cleared = store.clear_unpinned(None).unwrap();
         assert_eq!(cleared, 1);
         let remaining = store.list(10).unwrap();
         assert_eq!(remaining.len(), 1);
@@ -1341,6 +1378,83 @@ mod tests {
         store.delete(image_item2.id).unwrap();
         store.delete(text_item.id).unwrap();
         assert!(store.list(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn scoped_clear_and_batch_delete_respect_pinned_and_atomicity() {
+        let (_temp, mut store) = open_store();
+        store
+            .insert(&Content::text("pinned text").unwrap())
+            .unwrap();
+        store.insert(&Content::text("plain text").unwrap()).unwrap();
+        store
+            .insert(&Content::image("image/png", png(4, 4)).unwrap())
+            .unwrap();
+        let items = store.list(10).unwrap();
+        let pinned_id = items
+            .iter()
+            .find(|item| item.text == "pinned text")
+            .unwrap()
+            .id;
+        store.set_pinned(pinned_id, true).unwrap();
+        let image_before = items
+            .iter()
+            .find(|item| item.kind == ItemKind::Image)
+            .unwrap()
+            .clone();
+        store.set_pinned(image_before.id, true).unwrap();
+
+        let cleared = store.clear_unpinned(Some(ItemKind::Text)).unwrap();
+        assert_eq!(cleared, 1);
+        let remaining = store.list(10).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().any(|item| item.id == pinned_id));
+        assert!(remaining.iter().any(|item| item.id == image_before.id));
+        assert!(store.dir().join(&image_before.image_path).exists());
+
+        store
+            .insert(&Content::text("plain text 2").unwrap())
+            .unwrap();
+        store
+            .insert(&Content::image("image/png", png(6, 6)).unwrap())
+            .unwrap();
+        let cleared = store.clear_unpinned(Some(ItemKind::Image)).unwrap();
+        assert_eq!(cleared, 1);
+        let remaining = store.list(10).unwrap();
+        assert_eq!(remaining.len(), 3);
+        assert!(remaining.iter().any(|item| item.text == "plain text 2"));
+
+        let text_id = remaining
+            .iter()
+            .find(|item| item.text == "plain text 2")
+            .unwrap()
+            .id;
+        let image_id = remaining
+            .iter()
+            .find(|item| item.id == image_before.id)
+            .unwrap()
+            .id;
+        let image_path = remaining
+            .iter()
+            .find(|item| item.id == image_id)
+            .unwrap()
+            .image_path
+            .clone();
+        let missing_id = 9_999_999;
+        assert!(matches!(
+            store.delete_many(&[text_id, missing_id]),
+            Err(StoreError::NotFound(id)) if id == missing_id
+        ));
+        assert_eq!(store.list(10).unwrap().len(), 3);
+        assert_eq!(
+            store.delete_many(&[text_id, image_id, image_id]).unwrap(),
+            2
+        );
+        assert!(!store.dir().join(image_path).exists());
+        let remaining = store.list(10).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, pinned_id);
+        assert_eq!(store.delete_many(&[]).unwrap(), 0);
     }
 
     #[test]

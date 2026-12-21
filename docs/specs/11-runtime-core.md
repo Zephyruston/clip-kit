@@ -105,7 +105,8 @@ pub enum CoreCommand {
     LoadList { limit: usize },
     Pin { id: i64, pinned: bool },
     Delete { id: i64 },
-    ClearUnpinned,
+    DeleteMany { ids: Vec<i64> },
+    ClearUnpinned { kind: Option<ItemKind> }, // None=全部未置顶；Some=指定类型未置顶
     GetContent { id: i64, write_id: u64 },
     ArmWriteGuard { write_id: u64, content_hash: [u8; 32] }, // 派发/确认写回时刷新护盾期限
     CancelWrite { write_id: u64 },
@@ -125,6 +126,8 @@ pub enum CoreEvent {
   最多 500 条、单条文本 ≤ 1 MB；图片只提供缩略图/原图路径，不预读原图字节。若后续实测大文本列表内存超预算，
   按需全文加载优化记录到 `93-improvements-review.md`。
 - `Capture` 流程：worker 校验/哈希/去重（WriteGuard）→ 图片解码与缩略图 → DB 事务 → 发送 `HistoryChanged`。
+- `ClearUnpinned { kind }`：删除 `pinned = 0` 且匹配 `kind`（`None` 表示全部）的条目与关联图片/缩略图文件并清理孤儿。
+- `DeleteMany { ids }`：去重后在单个事务中校验全部 id 存在并删除，任一缺失返回 `NotFound` 回滚；提交后删除对应文件并清理孤儿。
 - UI 命令与 worker 之间通过 `std::sync::mpsc` / futures channel 传递；所有命令处理错误转成 `OperationFailed` 或
   对应结果事件，不 panic。
 

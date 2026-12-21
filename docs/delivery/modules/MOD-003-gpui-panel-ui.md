@@ -216,3 +216,17 @@
 - 质量门禁：`make verify` 通过
 - 独立评审：未单独执行（仅窗口标题设置与单测）
 - 遗留缺口与下一动作：无；MOD-003 保持 verified
+
+### E8 — 2026-12-21 — scoped clear and multi-select batch delete
+
+- 来源：user（要求清空键按当前过滤区清空文本/图片/全部，并支持多选条目删除）
+- 代码版本：当前工作区
+- 状态变化：verified（不变）
+- Demo 验收变化：accepted（不变）
+- 用户决定与继续授权：用户确认清空保留置顶项、只看过滤区（不受搜索关键词影响），多选采用 Ctrl/Shift 修饰键点击
+- 命令或操作：`Store::clear_unpinned(Option<ItemKind>)` 与 `Store::delete_many` 单事务批量删除；worker 增加 `DeleteMany` 与带作用域的 `ClearUnpinned`；`PanelUiState` 增加多选状态/范围选择/批量删除 pending 与按过滤区清空；面板行支持 Ctrl+点击/Shift+点击、`●` 多选标记、`已选 N 项` 状态与按钮/确认文案随过滤区变化、Esc 先取消多选；同步 `30-ui.md`、`11-runtime-core.md`、`99-key-decisions.md` D17、README；新增存储/worker/状态机/面板组件测试
+- 预期结果：文本区清空仅删未置顶文本、图片区仅删未置顶图片、全部区清空全部未置顶项；多选条目 `Del` 单事务批量删除并 toast `已删除 N 项`；切换过滤区/搜索词取消武装确认与多选
+- 实际结果：`make verify` 退出 0（110 tests；check/fmt-check/clippy `-D warnings`/release build 通过）；重新安装并在真实 GNOME 会话由用户实测，用户反馈多选未激活行底纹过淡，随后将底纹提高到 `rgba(0xffb86c4d)` 并同步规格，重新构建安装后用户复测确认验收通过
+- 质量门禁：`make verify` 通过（110 tests）
+- 独立评审：未单独执行
+- 遗留缺口与下一动作：无；MOD-003 保持 verified

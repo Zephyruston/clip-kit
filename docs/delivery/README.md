@@ -36,7 +36,7 @@
 | -- | ---- | ------ | ---- | --------- | ---- | ------ | ---- |
 | MOD-001 | core-history-store | M0 | verified | accepted | 无 | 已完成（E2 Demo / E3 用户接受） | [MOD-001](modules/MOD-001-core-history-store.md) |
 | MOD-002 | gnome-extension-bridge | M0 | verified | accepted | 无 | 已完成（E2 Demo / E3 用户接受）；IMP-009 保持现状不恢复 D-Bus activation | [MOD-002](modules/MOD-002-gnome-extension-bridge.md) |
-| MOD-003 | gpui-panel-ui | M0 | verified | accepted | 无 | 已完成（E2 Demo / E3 用户接受）；2026-12-20 按设计候选 E 重绘高密度等宽 UI 并修复列表滚动/选中可见性（E4）；同日按真机复验反馈放大图片悬停预览并改为按原图比例/可用空间自适应布局（E5，`make verify` 104 tests），真实会话视觉复验已由用户确认通过（E6） | [MOD-003](modules/MOD-003-gpui-panel-ui.md) |
+| MOD-003 | gpui-panel-ui | M0 | verified | accepted | 无 | 已完成（E2 Demo / E3 用户接受）；2026-12-20 按设计候选 E 重绘高密度等宽 UI 并修复列表滚动/选中可见性（E4）；同日按真机复验反馈放大图片悬停预览并改为按原图比例/可用空间自适应布局（E5，`make verify` 104 tests），真实会话视觉复验已由用户确认通过（E6）；2026-12-21 按过滤区清空与 Ctrl/Shift 多选批量删除（E8，`make verify` 110 tests，真实会话验收通过） | [MOD-003](modules/MOD-003-gpui-panel-ui.md) |
 | MOD-004 | app-integration-setup | M0 | verified | accepted | 无 | 已完成（E2 真机 Demo / E3 用户接受）；2026-12-20 快捷键统一改为 `Super+V`（E4），物理热键复验已由用户确认通过（E5）；M1 保持 draft | [MOD-004](modules/MOD-004-app-integration-setup.md) |
 
 模块 ID 使用 `MOD-NNN`，永久稳定、不复用。卡片文件名为 `modules/MOD-NNN-<lower-kebab-slug>.md`。
