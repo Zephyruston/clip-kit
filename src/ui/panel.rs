@@ -26,8 +26,9 @@ use crate::ui::input::{self, SearchInput, SearchInputChanged};
 use crate::ui::runtime::{ExtensionHandle, WriteFailure, next_write_id};
 use crate::ui::state::{
     BLUR_CLOSE_DELAY, CLEAR_CONFIRM_WINDOW, ClearClickOutcome, ContentType, PanelUiState,
-    TOAST_DURATION, WRITE_TIMEOUT, classify_text, compact_bytes, compact_time, format_bytes,
-    highlight_ranges, image_format_label, text_line_count, text_preview,
+    TOAST_DURATION, TextHoverExcerpt, WRITE_TIMEOUT, classify_text, compact_bytes, compact_time,
+    format_bytes, highlight_ranges, image_format_label, text_hover_excerpt, text_line_count,
+    text_needs_hover_preview, text_preview, text_wrap_line_count,
 };
 use crate::worker::CoreCommand;
 
@@ -153,6 +154,7 @@ struct RowMeta {
     line_count: usize,
     content_type: ContentType,
     compact_size: String,
+    hover_preview: bool,
 }
 
 struct RowData {
@@ -162,11 +164,19 @@ struct RowData {
     line_count: usize,
     content_type: ContentType,
     compact_size: String,
+    hover_preview: bool,
     pinned: bool,
     width: u32,
     height: u32,
     created_at_ms: i64,
     format_label: &'static str,
+}
+
+fn item_has_hover_preview(item: &ItemView) -> bool {
+    match item.kind {
+        ItemKind::Image => true,
+        ItemKind::Text => text_needs_hover_preview(&item.text),
+    }
 }
 
 pub struct PanelView {
@@ -266,6 +276,7 @@ impl PanelView {
                     classify_text(&item.text)
                 },
                 compact_size: compact_bytes(item.size),
+                hover_preview: item_has_hover_preview(item),
             });
             let meta = cache.get(&item.id);
             RowMeta {
@@ -277,6 +288,7 @@ impl PanelView {
                 compact_size: meta
                     .map(|meta| meta.compact_size.clone())
                     .unwrap_or_default(),
+                hover_preview: meta.is_some_and(|meta| meta.hover_preview),
             }
         };
         RowData {
@@ -286,6 +298,7 @@ impl PanelView {
             line_count: meta.line_count,
             content_type: meta.content_type,
             compact_size: meta.compact_size,
+            hover_preview: meta.hover_preview,
             pinned: item.pinned,
             width: item.width,
             height: item.height,
@@ -445,7 +458,7 @@ impl PanelView {
             && !self
                 .state
                 .item_by_id(id)
-                .is_some_and(|item| item.kind == ItemKind::Image)
+                .is_some_and(item_has_hover_preview)
         {
             self.hovered_preview = None;
         }
@@ -687,13 +700,14 @@ impl PanelView {
             }
             return;
         }
-        let Some(item) = self.state.item_by_id(item_id).cloned() else {
+        let Some((kind, image_path)) = self.state.item_by_id(item_id).and_then(|item| {
+            item_has_hover_preview(item).then(|| (item.kind, item.image_path.clone()))
+        }) else {
             return;
         };
-        if item.kind != ItemKind::Image {
-            return;
+        if kind == ItemKind::Image {
+            let _ = self.images.preview_or_request(item_id, &image_path);
         }
-        let _ = self.images.preview_or_request(item_id, &item.image_path);
         if self.hovered_preview != Some(item_id) {
             self.hovered_preview = Some(item_id);
             cx.notify();
@@ -1198,7 +1212,7 @@ fn render_row(
         .child(meta)
         .child(actions);
 
-    if is_image {
+    if item.hover_preview {
         let weak_hover = weak.clone();
         row = row.on_hover(move |hovered, _window, cx| {
             if let Some(entity) = weak_hover.upgrade() {
@@ -1289,6 +1303,137 @@ const PREVIEW_CARD_CHROME_HEIGHT: f32 = 58.;
 const PREVIEW_RING_EXTENT: f32 = 8.;
 const PREVIEW_MARGIN: f32 = 10.;
 const PREVIEW_ROW_GAP: f32 = 4.;
+const TEXT_PREVIEW_CARD_WIDTH: f32 = 420.;
+const TEXT_PREVIEW_LINE_HEIGHT: f32 = 18.;
+/// 18 lines of 12px text with 18px line height.
+const TEXT_PREVIEW_MAX_BODY_HEIGHT: f32 = TEXT_PREVIEW_LINE_HEIGHT * 18.;
+/// Approximate content width of the text card (`420 - 16px padding - 2px border`)
+/// divided by a 12px monospace glyph advance; conservative so wrapping is not
+/// underestimated.
+const TEXT_PREVIEW_WRAP_COLUMNS: usize = 54;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TextPreviewLayout {
+    card_width: f32,
+    body_height: f32,
+    at_top: bool,
+    clipped: bool,
+}
+
+impl TextPreviewLayout {
+    fn for_content(
+        wrapped_lines: usize,
+        excerpt_truncated: bool,
+        space_above: f32,
+        space_below: f32,
+    ) -> Self {
+        let at_top = space_above >= space_below;
+        let side_space = space_above.max(space_below).max(0.0);
+        let available_body_height = (side_space
+            - PREVIEW_MARGIN
+            - PREVIEW_ROW_GAP
+            - PREVIEW_CARD_CHROME_HEIGHT
+            - PREVIEW_RING_EXTENT)
+            .clamp(1.0, TEXT_PREVIEW_MAX_BODY_HEIGHT);
+        let max_lines = (available_body_height / TEXT_PREVIEW_LINE_HEIGHT).floor() as usize;
+        let shown_lines = wrapped_lines
+            .max(1)
+            .min(if max_lines == 0 { 1 } else { max_lines });
+        let body_height = (shown_lines as f32 * TEXT_PREVIEW_LINE_HEIGHT)
+            .min(available_body_height)
+            .round()
+            .max(1.0);
+        let visible_lines = if body_height < TEXT_PREVIEW_LINE_HEIGHT {
+            1
+        } else {
+            (body_height / TEXT_PREVIEW_LINE_HEIGHT).floor() as usize
+        };
+        Self {
+            card_width: TEXT_PREVIEW_CARD_WIDTH,
+            body_height,
+            at_top,
+            clipped: excerpt_truncated || wrapped_lines > visible_lines,
+        }
+    }
+}
+
+fn text_preview_overlay(
+    weak: WeakEntity<PanelView>,
+    item: &ItemView,
+    excerpt: &TextHoverExcerpt,
+    layout: TextPreviewLayout,
+    line_count: usize,
+    compact_size: &str,
+    content_type: ContentType,
+) -> AnyElement {
+    let item_id = item.id;
+    let panel = div()
+        .w(px(layout.card_width))
+        .p(px(8.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .bg(rgb(C_BG))
+        .border_1()
+        .border_color(rgb(0x3b4557))
+        .child(
+            div()
+                .h(px(14.))
+                .flex()
+                .items_center()
+                .text_size(px(10.5))
+                .text_color(rgb(C_ACCENT))
+                .whitespace_nowrap()
+                .child(format!("── txt ── {}L · {}", line_count, compact_size)),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(layout.body_height))
+                .flex_none()
+                .overflow_hidden()
+                .text_size(px(12.))
+                .line_height(px(TEXT_PREVIEW_LINE_HEIGHT))
+                .text_color(rgb(C_FG))
+                .whitespace_normal()
+                .child(excerpt.text.clone()),
+        )
+        .child(
+            div()
+                .h(px(14.))
+                .flex()
+                .items_center()
+                .text_size(px(10.5))
+                .text_color(rgb(C_DIM))
+                .whitespace_nowrap()
+                .child(format!(
+                    "{} · {} · {}enter 写回",
+                    content_type.tag(),
+                    format_bytes(item.size),
+                    if layout.clipped { "已截断 · " } else { "" }
+                )),
+        );
+    let ring = div()
+        .id("text-preview-overlay")
+        .debug_selector(|| "text-preview-overlay".to_owned())
+        .on_click(move |event, _window, cx| {
+            let modifiers = event.modifiers();
+            stop_and_update(&weak, cx, |view, cx| {
+                view.handle_item_click_by_id(item_id, modifiers, cx);
+            });
+        })
+        .absolute()
+        .right(px(PREVIEW_MARGIN))
+        .p(px(3.))
+        .border_1()
+        .border_color(rgb(C_ACCENT))
+        .child(panel);
+    if layout.at_top {
+        ring.top(px(PREVIEW_MARGIN)).into_any_element()
+    } else {
+        ring.bottom(px(PREVIEW_MARGIN)).into_any_element()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PreviewLayout {
@@ -1531,10 +1676,7 @@ impl Render for PanelView {
         });
         let weak_overlay = cx.entity().downgrade();
         let overlay: Option<AnyElement> = self.hovered_preview.and_then(|id| {
-            let item = self.state.item_by_id(id)?.clone();
-            if item.kind != ItemKind::Image {
-                return None;
-            }
+            let item = self.state.item_by_id(id)?;
             let (space_above, space_below) = preview_space.unwrap_or_else(|| {
                 let half = self
                     .list_state
@@ -1546,10 +1688,59 @@ impl Render for PanelView {
                     / 2.0;
                 (half, half)
             });
-            let layout =
-                PreviewLayout::for_position(item.width, item.height, space_above, space_below);
-            let entry = self.images.preview_or_request(id, &item.image_path);
-            Some(preview_overlay(weak_overlay.clone(), &item, entry, layout))
+            match item.kind {
+                ItemKind::Image => {
+                    let layout = PreviewLayout::for_position(
+                        item.width,
+                        item.height,
+                        space_above,
+                        space_below,
+                    );
+                    let entry = self.images.preview_or_request(id, &item.image_path);
+                    Some(preview_overlay(weak_overlay.clone(), item, entry, layout))
+                }
+                ItemKind::Text => {
+                    if !text_needs_hover_preview(&item.text) {
+                        return None;
+                    }
+                    let excerpt = text_hover_excerpt(&item.text);
+                    let wrapped_lines =
+                        text_wrap_line_count(&excerpt.text, TEXT_PREVIEW_WRAP_COLUMNS);
+                    let layout = TextPreviewLayout::for_content(
+                        wrapped_lines,
+                        excerpt.truncated,
+                        space_above,
+                        space_below,
+                    );
+                    let (line_count, compact_size, content_type) = self
+                        .row_meta
+                        .borrow()
+                        .get(&id)
+                        .map(|meta| {
+                            (
+                                meta.line_count,
+                                meta.compact_size.clone(),
+                                meta.content_type,
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            (
+                                text_line_count(&item.text),
+                                compact_bytes(item.size),
+                                ContentType::Text,
+                            )
+                        });
+                    Some(text_preview_overlay(
+                        weak_overlay.clone(),
+                        item,
+                        &excerpt,
+                        layout,
+                        line_count,
+                        &compact_size,
+                        content_type,
+                    ))
+                }
+            }
         });
 
         let has_items = !self.state.items.is_empty();
@@ -2645,6 +2836,89 @@ mod tests {
         let strip = PreviewLayout::for_position(4000, 200, 400.0, 400.0);
         assert_eq!(strip.card_width, PREVIEW_MAX_CARD_WIDTH);
         assert_eq!(strip.image_height, PREVIEW_MIN_IMAGE_HEIGHT);
+    }
+
+    #[test]
+    fn text_preview_layout_fits_side_space_and_marks_clipping() {
+        let layout = TextPreviewLayout::for_content(10, false, 400.0, 100.0);
+        assert!(layout.at_top);
+        assert_eq!(layout.card_width, TEXT_PREVIEW_CARD_WIDTH);
+        assert_eq!(layout.body_height, 10.0 * TEXT_PREVIEW_LINE_HEIGHT);
+        assert!(!layout.clipped);
+
+        let tall = TextPreviewLayout::for_content(30, false, 100.0, 500.0);
+        assert!(!tall.at_top);
+        assert_eq!(tall.body_height, TEXT_PREVIEW_MAX_BODY_HEIGHT);
+        assert!(tall.clipped);
+
+        let cramped = TextPreviewLayout::for_content(4, false, 0.0, 100.0);
+        assert!(!cramped.at_top);
+        assert_eq!(cramped.body_height, TEXT_PREVIEW_LINE_HEIGHT);
+        assert!(cramped.clipped);
+
+        let excerpt_truncated = TextPreviewLayout::for_content(2, true, 400.0, 0.0);
+        assert!(excerpt_truncated.at_top);
+        assert_eq!(
+            excerpt_truncated.body_height,
+            2.0 * TEXT_PREVIEW_LINE_HEIGHT
+        );
+        assert!(excerpt_truncated.clipped);
+    }
+
+    #[gpui::test]
+    fn panel_hover_long_text_shows_preview_without_covering_row(cx: &mut TestAppContext) {
+        let (_harness, deps) = Harness::new(true);
+        let (view, cx) = open_panel(cx, deps);
+        let long = (1..=12)
+            .map(|index| format!("line {index}: 一段需要悬停才能看完整的长文本内容"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(
+                vec![text_item(2, "short", false), text_item(1, &long, false)],
+                cx,
+            );
+        });
+        draw(cx);
+        draw(cx);
+
+        let short_row = cx.debug_bounds("row-2").expect("short row");
+        cx.simulate_mouse_move(short_row.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(
+            cx.debug_bounds("text-preview-overlay").is_none(),
+            "short text rows must not show a hover preview card"
+        );
+
+        let row = cx.debug_bounds("row-1").expect("long text row bounds");
+        cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        draw(cx);
+        let card = cx
+            .debug_bounds("text-preview-overlay")
+            .expect("text preview overlay");
+        let row_after = cx
+            .debug_bounds("row-1")
+            .expect("long text row bounds after hover");
+        assert!(
+            card.size.width >= px(TEXT_PREVIEW_CARD_WIDTH),
+            "text preview card should use the wide card layout, got {:?}",
+            card.size
+        );
+        assert!(
+            !card.intersects(&row_after),
+            "text preview {card:?} must not cover hovered row {row_after:?}"
+        );
+
+        let short_row = cx.debug_bounds("row-2").expect("short row after hover");
+        cx.simulate_mouse_move(short_row.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(
+            cx.debug_bounds("text-preview-overlay").is_none(),
+            "hover preview must clear when leaving the long text row"
+        );
     }
 
     #[gpui::test]

@@ -185,3 +185,17 @@ CLI `clip-kit toggle` 与单实例 D-Bus 正常；用户在真实 GNOME Wayland 
 - 质量门禁：`make verify`、`make test-install-gnome`、`make test-gnome-isolated` 通过
 - 独立评审：未单独执行（仅安装脚本、静态图标资源与测试/文档）
 - 遗留缺口与下一动作：无；MOD-004 保持 verified；M1 保持 draft
+
+### E7 — 2026-12-25 — local update and restart script
+
+- 来源：user（希望以后加功能后 agent 可直接用脚本更新本地 bin 并重启）
+- 代码版本：当前工作区
+- 状态变化：verified（不变）
+- Demo 验收变化：accepted（不变）
+- 用户决定与继续授权：用户提出新增本地更新脚本，减少重复的构建/安装/重启步骤
+- 命令或操作：新增 `scripts/update-local.sh`（默认 `cargo build --release --locked` → `scripts/install-gnome.sh` → 优雅停止旧 `clip-kit` 进程并启动新二进制；优先 systemd 用户瞬态单元 `clip-kit-local.service`，无 systemd 时回退 `gtk-launch`；支持 `--no-build`/`--dry-run`）与 `make update-local`；同步 README 与 AI 上下文
+- 预期结果：一条命令完成 release 构建、本地安装刷新与运行中服务重启，退出后新版本进程持续运行
+- 实际结果：`scripts/update-local.sh --dry-run` 退出 0（只读预览）；`scripts/update-local.sh` 退出 0，安装后重启新进程（PID 84001），`systemctl --user is-active clip-kit-local.service` 为 active，后续命令确认进程持续运行；`bash -n scripts/update-local.sh` 通过；`make verify` 退出 0（112 tests）
+- 质量门禁：`make verify` 通过（112 tests）
+- 独立评审：未单独执行（仅 shell 工具脚本与文档）
+- 遗留缺口与下一动作：正常登录自启动仍由 XDG autostart 负责；瞬态单元仅用于当前会话更新重启；MOD-004 保持 verified

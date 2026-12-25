@@ -14,7 +14,7 @@ Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪�
 - 自动捕获文本与 PNG/JPEG 图片：SHA-256 去重、最多保留 500 条、最长边超过 320 px 的图片生成缩略图
 - `Super+V` 唤起/关闭 480×620 无边框面板，居中到当前焦点显示器，失焦自动关闭
 - 中文搜索（支持 fcitx5 IME）、全部/文本/图片过滤及计数、类型标签（`TXT`/`IMG`/`URL`/`MAIL`/`CMD`/`CODE`）、搜索匹配高亮
-- 键盘与鼠标导航、置顶、删除、按当前过滤区清空（全部/文本/图片）、两步清空确认、`Ctrl`/`Shift` 多选批量删除、缩略图与悬停大图自适应预览
+- 键盘与鼠标导航、置顶、删除、按当前过滤区清空（全部/文本/图片）、两步清空确认、`Ctrl`/`Shift` 多选批量删除、缩略图与悬停大图自适应预览、长文本悬停展开预览
 - `Enter` / 点击行 / `Alt+1..9` 写回选中条目，写回不新增、不重排历史
 - 扩展离线横幅与写回失败提示；单实例常驻；XDG autostart
 
@@ -32,7 +32,10 @@ make setup                          # 安装 rustfmt/Clippy、拉取锁定依赖
 make build                          # 构建 release 二进制
 scripts/install-gnome.sh --dry-run  # 只读检查安装动作与旧 clip-board 冲突告警
 scripts/install-gnome.sh            # 安装二进制、扩展与 XDG autostart
+scripts/update-local.sh             # 开发迭代：构建 release、更新本地安装并重启常驻服务
 ```
+
+`scripts/update-local.sh` 适合已安装后的日常更新：默认执行 `cargo build --release --locked`、调用 `install-gnome.sh` 刷新二进制/扩展/desktop entry/图标/autostart，再发送 `SIGTERM` 优雅停止旧进程并通过 systemd 用户瞬态单元 `clip-kit-local.service` 启动新二进制（无 systemd 时回退 `gtk-launch`）；支持 `--no-build` 复用现有 release 二进制，`--dry-run` 只读预览。等价的 `make update-local` 会调用该脚本。
 
 安装脚本以当前用户身份运行，无需 root：
 
@@ -68,6 +71,7 @@ scripts/install-gnome.sh --uninstall
 | 多选条目 | `Ctrl+点击` 切换单条，`Shift+点击` 选择范围；`Del` 批量删除，`Esc` 先取消多选 |
 | 清空当前过滤区未置顶条目 | `[清空全部]` / `[清空文本]` / `[清空图片]` 连续点击两次（3 秒内确认，置顶项保留） |
 | 图片大图预览 | 悬停图片行 |
+| 长文本预览 | 悬停多行或被截断的文本行 |
 
 `Esc` 在多选状态下先清空多选并保持面板打开，再次按下才关闭面板。清空范围只由当前过滤区（全部/文本/图片）决定，搜索关键词不影响；切换过滤区或修改搜索词会取消已武装的清空确认。
 
@@ -118,6 +122,7 @@ make verify  # check + fmt-check + lint + test + build
 | `make lint` | 在全部 target 和 feature 上运行 Clippy（警告视为错误） |
 | `make test` | 运行全部测试 |
 | `make build` | 构建 release 二进制 |
+| `make update-local` | 构建 release、更新本地安装并重启常驻服务（`scripts/update-local.sh`） |
 | `make verify` | `check` + `fmt-check` + `lint` + `test` + `build` |
 | `make tools` | 安装 `cargo-audit` 与 `cargo-deny` |
 | `make audit` / `make security` | 审计依赖漏洞、许可证与来源 |

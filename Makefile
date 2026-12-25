@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup hooks tools dev fmt fmt-check check lint test build verify audit security doc-backend test-gnome-isolated test-install-gnome clean
+.PHONY: help setup hooks tools dev fmt fmt-check check lint test build verify audit security doc-backend test-gnome-isolated test-install-gnome update-local clean
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "%-16s %s\n", $$1, $$2}'
@@ -55,6 +55,9 @@ test-gnome-isolated: ## Run isolated headless GNOME Shell bridge tests (host too
 
 test-install-gnome: ## Run isolated install script checks (host tooling required)
 	bash scripts/test-install-gnome.sh
+
+update-local: ## Build, reinstall and restart the local clip-kit install
+	bash scripts/update-local.sh
 
 clean: ## Remove Cargo build output
 	cargo clean

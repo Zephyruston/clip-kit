@@ -867,6 +867,21 @@ pub fn text_line_count(text: &str) -> usize {
 }
 
 const PREVIEW_CHARS: usize = 120;
+/// Approximate width in monospace columns of the row preview cell; text wider
+/// than this is visually ellipsized even when shorter than `PREVIEW_CHARS`.
+const ROW_PREVIEW_COLUMNS: usize = 30;
+/// Upper bounds for the text hover preview excerpt.
+const HOVER_PREVIEW_MAX_CHARS: usize = 1200;
+const HOVER_PREVIEW_MAX_LINES: usize = 32;
+
+fn display_columns(ch: char) -> usize {
+    match ch {
+        '\t' => 4,
+        ch if ch.is_control() => 0,
+        ch if ch.is_ascii() => 1,
+        _ => 2,
+    }
+}
 
 /// Single-line, bounded preview of a potentially very large text item.
 pub fn text_preview(text: &str) -> String {
@@ -893,6 +908,66 @@ pub fn text_preview(text: &str) -> String {
         result.push('…');
     }
     result
+}
+
+/// Whether the single-line row preview hides part of `text`. Multiline or
+/// wide text can be hovered to open the expanded text preview card.
+pub fn text_needs_hover_preview(text: &str) -> bool {
+    if text_line_count(text) > 1 {
+        return true;
+    }
+    text_preview(text)
+        .chars()
+        .map(display_columns)
+        .sum::<usize>()
+        > ROW_PREVIEW_COLUMNS
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextHoverExcerpt {
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// Bounded excerpt rendered in the hover preview card, preserving line breaks.
+pub fn text_hover_excerpt(text: &str) -> TextHoverExcerpt {
+    let mut out = String::new();
+    let mut lines = 1usize;
+    let mut truncated = false;
+    for (chars, ch) in text.chars().enumerate() {
+        if chars >= HOVER_PREVIEW_MAX_CHARS || (ch == '\n' && lines >= HOVER_PREVIEW_MAX_LINES) {
+            truncated = true;
+            break;
+        }
+        out.push(ch);
+        if ch == '\n' {
+            lines += 1;
+        }
+    }
+    TextHoverExcerpt {
+        text: out.trim_end().to_owned(),
+        truncated,
+    }
+}
+
+/// Approximate wrapped line count at `columns` monospace columns per line.
+pub fn text_wrap_line_count(text: &str, columns: usize) -> usize {
+    let columns = columns.max(1);
+    let mut total = 0usize;
+    for line in text.split('\n') {
+        let mut used = 0usize;
+        let mut lines = 1usize;
+        for ch in line.chars() {
+            let width = display_columns(ch).max(1);
+            if used > 0 && used + width > columns {
+                lines += 1;
+                used = 0;
+            }
+            used += width;
+        }
+        total += lines;
+    }
+    total.max(1)
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -1500,6 +1575,26 @@ mod tests {
         assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MB");
         assert_eq!(image_format_label("images/a.png"), "PNG");
         assert_eq!(image_format_label("images/a.jpg"), "JPEG");
+
+        assert!(!text_needs_hover_preview("hello"));
+        assert!(!text_needs_hover_preview(&"x".repeat(30)));
+        assert!(text_needs_hover_preview(&"x".repeat(31)));
+        assert!(text_needs_hover_preview(&"中".repeat(16)));
+        assert!(text_needs_hover_preview("line one\nline two"));
+        let short = text_hover_excerpt("line one\nline two");
+        assert!(!short.truncated);
+        assert_eq!(short.text, "line one\nline two");
+        let huge = format!("{}\n tail", "x".repeat(2_000));
+        let excerpt = text_hover_excerpt(&huge);
+        assert!(excerpt.truncated);
+        assert!(excerpt.text.chars().count() <= HOVER_PREVIEW_MAX_CHARS);
+        let many_lines = "a\n".repeat(100);
+        let excerpt = text_hover_excerpt(&many_lines);
+        assert!(excerpt.truncated);
+        assert_eq!(excerpt.text.lines().count(), HOVER_PREVIEW_MAX_LINES);
+        assert_eq!(text_wrap_line_count("abcdef", 4), 2);
+        assert_eq!(text_wrap_line_count("你好世界", 4), 2);
+        assert_eq!(text_wrap_line_count("a\n\nb", 10), 3);
     }
 
     #[test]
