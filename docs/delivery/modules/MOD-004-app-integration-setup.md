@@ -199,3 +199,17 @@ CLI `clip-kit toggle` 与单实例 D-Bus 正常；用户在真实 GNOME Wayland 
 - 质量门禁：`make verify` 通过（112 tests）
 - 独立评审：未单独执行（仅 shell 工具脚本与文档）
 - 遗留缺口与下一动作：正常登录自启动仍由 XDG autostart 负责；瞬态单元仅用于当前会话更新重启；MOD-004 保持 verified
+
+### E8 — 2026-12-25 — system tray icon
+
+- 来源：user（希望为程序增加系统托盘图标）
+- 代码版本：当前工作区
+- 状态变化：verified（不变）
+- Demo 验收变化：accepted（不变）
+- 用户决定与继续授权：用户提出增加系统托盘图标
+- 命令或操作：扩展 `enable()` 在 GNOME 顶栏右侧 status area 添加原生 `PanelMenu.Button` 指示器（`icons/clip-kit-symbolic.svg`，缺失回退 `edit-paste-symbolic`），左键复用 `_callAppToggle()` 调用 app `Toggle`；`disable()` 销毁指示器；不依赖 AppIndicator/StatusNotifier（99 D18）。同步 `scripts/test_gnome_isolated.py`（新增 `tray_indicator_added` 断言）、`scripts/test-install-gnome.sh`（扩展图标文件断言）、`docs/specs/12-gnome-integration.md`、`docs/specs/99-key-decisions.md`、README 与 AI 上下文
+- 预期结果：GNOME 顶栏显示剪贴板托盘图标，左键切换面板；`disable()` 清理；扩展开启/重载不产生 JS 错误；安装脚本复制图标资源
+- 实际结果：`make test-gnome-isolated` 退出 0，`tray_indicator_added` PASS 且 `shell_log_no_js_errors` clean（扩展首次加载与 disable/re-enable 均输出 `[clip-kit] tray indicator ready`）；`make test-install-gnome` 退出 0（`ALL_INSTALL_CHECKS_PASSED`）；SVG 经 `rsvg-convert`/GdkPixbuf 验证为 16×16 透明剪贴板图标；已执行 `scripts/install-gnome.sh` 刷新本地安装。注意 GNOME Shell 缓存已导入的扩展模块，当前真实会话需注销重新登录后才会加载新扩展代码并显示托盘图标
+- 质量门禁：`make test-gnome-isolated`、`make test-install-gnome`、`make verify` 通过
+- 独立评审：未单独执行（仅扩展指示器、图标资源、测试与文档）
+- 遗留缺口与下一动作：等待用户注销重登后在真实会话确认顶栏图标显示与左键切换；MOD-004 保持 verified

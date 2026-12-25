@@ -12,7 +12,7 @@ Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪�
 ## 功能
 
 - 自动捕获文本与 PNG/JPEG 图片：SHA-256 去重、最多保留 500 条、最长边超过 320 px 的图片生成缩略图
-- `Super+V` 唤起/关闭 480×620 无边框面板，居中到当前焦点显示器，失焦自动关闭
+- `Super+V` 唤起/关闭 480×620 无边框面板，居中到当前焦点显示器，失焦自动关闭；顶栏托盘图标左键同样切换面板
 - 中文搜索（支持 fcitx5 IME）、全部/文本/图片过滤及计数、类型标签（`TXT`/`IMG`/`URL`/`MAIL`/`CMD`/`CODE`）、搜索匹配高亮
 - 键盘与鼠标导航、置顶、删除、按当前过滤区清空（全部/文本/图片）、两步清空确认、`Ctrl`/`Shift` 多选批量删除、缩略图与悬停大图自适应预览、长文本悬停展开预览
 - `Enter` / 点击行 / `Alt+1..9` 写回选中条目，写回不新增、不重排历史
@@ -49,7 +49,7 @@ scripts/update-local.sh             # 开发迭代：构建 release、更新本�
 > [!IMPORTANT]
 > 安装或更新扩展后需注销并重新登录一次 GNOME 会话，让 GNOME Shell 加载 `clip-kit@local`。
 
-登录后 `clip-kit` 由 autostart 常驻，按 `Super+V` 打开/关闭面板。M0 不安装 D-Bus activation service：扩展热键不会自动拉起 app，app 未运行时只提示“剪贴板服务未运行”。
+登录后 `clip-kit` 由 autostart 常驻，按 `Super+V` 或点击顶栏剪贴板托盘图标打开/关闭面板。M0 不安装 D-Bus activation service：扩展热键不会自动拉起 app，app 未运行时只提示“剪贴板服务未运行”。
 
 卸载（移除扩展、desktop entry、图标与 autostart，保留 `~/.local/bin/clip-kit` 与用户数据）：
 
@@ -63,7 +63,7 @@ scripts/install-gnome.sh --uninstall
 
 | 操作 | 按键 / 鼠标 |
 | --- | --- |
-| 打开 / 关闭面板 | `Super+V`；`Esc`、关闭按钮或失焦自动关闭 |
+| 打开 / 关闭面板 | `Super+V` 或顶栏托盘图标左键；`Esc`、关闭按钮或失焦自动关闭 |
 | 移动选中 | `↑` / `↓`、`Home` / `End`、`PageUp` / `PageDown`（每次 8 项） |
 | 写回并关闭 | `Enter`、点击行、`Alt+1`…`Alt+9`（前 9 条可见结果） |
 | 置顶 / 取消置顶 | `Ctrl+P` 或行内星标按钮 |
@@ -139,7 +139,7 @@ make verify  # check + fmt-check + lint + test + build
 ```text
 src/                       核心库与进程入口（存储、worker、D-Bus bridge、spool、内容校验、UI 状态）
 src/ui/                    GPUI 面板（状态机、输入/IME、图片缓存、渲染与窗口运行时）
-extension/clip-kit@local/  GNOME Shell 51 扩展（捕获/写回、热键、面板激活与居中）
+extension/clip-kit@local/  GNOME Shell 51 扩展（捕获/写回、热键、顶栏托盘图标、面板激活与居中）
 scripts/                   安装脚本、隔离测试脚本与 cua-kit UI Demo
 examples/                  GPUI probe 窗口夹具
 tests/                     集成测试

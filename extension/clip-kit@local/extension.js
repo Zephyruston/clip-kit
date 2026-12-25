@@ -9,6 +9,7 @@
 //
 // Production code never invokes wl-copy/wl-paste and never logs clipboard content.
 
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
@@ -17,6 +18,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
@@ -87,6 +89,7 @@ export default class ClipKitExtension extends Extension {
         this._settings = null;
         this._keybindingRegistered = false;
         this._pendingWrite = null;
+        this._indicator = null;
         this._spoolCancellable = new Gio.Cancellable();
         this._requests = new Set();
         this._activateRequests = new Set();
@@ -100,6 +103,7 @@ export default class ClipKitExtension extends Extension {
         this._setupSelection();
         this._setupFocusTracking();
         this._setupDbus();
+        this._setupIndicator();
         let allowed = 'unknown';
         try {
             allowed = Main.wm._allowedKeybindings?.[KEYBINDING_NAME] ?? 'missing';
@@ -171,6 +175,13 @@ export default class ClipKitExtension extends Extension {
             console.debug(`[clip-kit] removeKeybinding failed: ${String(e.code ?? 'error')}`);
         }
         this._keybindingRegistered = false;
+        if (this._indicator) {
+            try {
+                this._indicator.destroy();
+            } catch (_e) {
+            }
+            this._indicator = null;
+        }
         try {
             if (this._registrationId)
                 this._dbusConn.unregister_object(this._registrationId);
@@ -200,6 +211,51 @@ export default class ClipKitExtension extends Extension {
             this._keybindingRegistered = true;
         } catch (e) {
             console.debug(`[clip-kit] addKeybinding failed: ${String(e.code ?? 'error')}`);
+        }
+    }
+
+    _setupIndicator() {
+        try {
+            const iconPath = GLib.build_filenamev([
+                this.path,
+                'icons',
+                'clip-kit-symbolic.svg',
+            ]);
+            let icon;
+            if (GLib.file_test(iconPath, GLib.FileTest.EXISTS)) {
+                icon = new St.Icon({
+                    gicon: Gio.FileIcon.new(Gio.File.new_for_path(iconPath)),
+                    style_class: 'system-status-icon',
+                    icon_size: 16,
+                });
+            } else {
+                icon = new St.Icon({
+                    icon_name: 'edit-paste-symbolic',
+                    style_class: 'system-status-icon',
+                });
+            }
+            const indicator = new PanelMenu.Button(0.0, 'clip-kit', true);
+            indicator.add_child(icon);
+            indicator.set_accessible_name('clip-kit 剪贴板历史');
+            indicator.connect('button-press-event', (_actor, event) => {
+                try {
+                    if (event.get_button() === Clutter.BUTTON_PRIMARY) {
+                        this._callAppToggle();
+                        return Clutter.EVENT_STOP;
+                    }
+                } catch (e) {
+                    console.debug(`[clip-kit] indicator click failed: ${String(e.code ?? 'error')}`);
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+            const existing = Main.panel.statusArea?.[EXTENSION_UUID];
+            if (existing && existing !== indicator)
+                existing.destroy();
+            Main.panel.addToStatusArea(EXTENSION_UUID, indicator, 0, 'right');
+            this._indicator = indicator;
+            console.log('[clip-kit] tray indicator ready');
+        } catch (e) {
+            console.debug(`[clip-kit] tray indicator failed: ${String(e.code ?? 'error')}`);
         }
     }
 

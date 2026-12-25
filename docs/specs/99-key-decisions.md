@@ -1,6 +1,6 @@
 # 99-key-decisions: 关键决策与理由
 
-Status: stable v1 · Owner: clip-kit · Last updated: 2026-12-20
+Status: stable v1 · Owner: clip-kit · Last updated: 2026-12-25
 
 | ID | 决策 | 备选方案 | 理由 | 生效规格 |
 | -- | ---- | -------- | ---- | -------- |
@@ -21,6 +21,7 @@ Status: stable v1 · Owner: clip-kit · Last updated: 2026-12-20
 | D15 | 面板搜索框 Ctrl+C/X/V 属于 focused text input 的本地文本编辑快捷键，通过 GPUI/合成器剪贴板协议读写系统剪贴板；历史捕获、系统剪贴板写回与自回环抑制仍只走 GNOME 扩展，不提供 `wl-copy`/`wl-paste` 回退 | 为搜索框新增扩展辅助读取通道（协议扩展/异步 UI 复杂度）；禁用搜索框剪贴板快捷键 | 保持 `30-ui.md §4` 与 MOD-003 已验收的文本编辑体验；避免为低频文本编辑扩展协议、引入跨进程读取延迟；明确口径而非模糊豁免；M1 如需统一再评估辅助通道 | 00 G4、12 §1、30 §4、93 IMP-011 |
 | D16 | 应用自身保留 `zbus 5.19`（`blocking-api` + `async-io`）直接依赖，与 `gpui_platform_linux 0.3.0` 传递链引入的 `zbus 6.7` 长期共存 | 将应用迁移到 `zbus 6.7` async API；通过 patch/fork gpui 依赖链把 `ashpd`/`accesskit_unix` 升级到 zbus 6 版本 | 共存由上游 `gpui_platform_linux 0.3.0` 固定：`ashpd 0.13`、`accesskit_unix 0.22` 需 zbus 5，`oo7 0.7.3`、`notify-rust 4` 需 zbus 6，clip-kit 无法用 feature/版本选择消除任一版本；应用若迁到 zbus 6（且 6 已移除 blocking API）既不能从 `Cargo.lock` 去掉 zbus 5，又要重写已验收的同步 D-Bus 桥代码；`make security` 对重复版本仅 warn。待上游 gpui 依赖链统一到 zbus 6 后再评估迁移 | 11 §2、93 IMP-002 |
 | D17 | 清空作用域跟随当前过滤区（全部/文本/图片）且仍只清未置顶项、忽略搜索关键词；多选删除用 `Ctrl+点击`/`Shift+点击` + `Del`，`Esc` 先取消多选 | 清空全部未置顶（旧行为）；清空当前搜索结果；独立多选模式/键盘逐条勾选 | 用户明确要求按文本区/图片区/全部区分清空范围并增加多选删除；保留“置顶项不误删”的安全规则和“搜索词不改变清空范围”的可预测性；修饰键多选贴合桌面列表习惯且不引入额外模式或按钮；批量删除用单事务 `DeleteMany` 保证原子性 | 11 §5、30 §3/§5 |
+| D18 | 系统托盘图标由自有 GNOME 扩展在顶栏添加原生 `PanelMenu.Button` 指示器（左键调用现有 `Toggle`） | App 侧实现 StatusNotifierItem/AppIndicator 协议供第三方托盘扩展显示；传统 legacy tray | 项目已强制安装 `clip-kit@local` 扩展，原生指示器不额外依赖托盘扩展、无需新增 D-Bus 对象；左键复用 `_callAppToggle()`，与 `Super+V` 的 `NO_AUTO_START`/失败通知语义一致 | 12 §2/§3.6、README |
 
 ## 反向引用
 

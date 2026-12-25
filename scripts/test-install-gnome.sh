@@ -97,6 +97,7 @@ echo "== install"
 test -x "$HOME/.local/bin/clip-kit"
 test -f "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local/metadata.json"
 test -f "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local/schemas/gschemas.compiled"
+test -f "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local/icons/clip-kit-symbolic.svg"
 schema_default=$(gsettings --schemadir "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local/schemas" get org.gnome.shell.extensions.clip-kit toggle-panel)
 [[ "$schema_default" == *"<Super>v"* && "$schema_default" != *"Shift"* ]]
 test -f "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"

@@ -155,6 +155,22 @@ def main():
             else read_text(shell_log_path)[-500:],
         )
 
+        indicator_log = wait_for(
+            lambda: re.search(
+                r"\[clip-kit\] tray indicator ready",
+                read_text(shell_log_path),
+            ),
+            timeout=5,
+            interval=0.1,
+        )
+        record(
+            "tray_indicator_added",
+            indicator_log,
+            "[clip-kit] tray indicator ready"
+            if indicator_log
+            else read_text(shell_log_path)[-500:],
+        )
+
         # Find Xwayland display/auth for xsel clipboard fixture.
         display_match = wait_for(
             lambda: re.search(

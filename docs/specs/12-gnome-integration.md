@@ -15,6 +15,7 @@ GNOME Shell 进程（extension/clip-kit@local/）
   ├─ Meta.Selection owner-changed ─▶ St.Clipboard.get_mimetypes/get_content（异步+代际取消）
   │       └─ 写 spool 文件 ─▶ D-Bus Capture(mime,size,path,hint) ─┐
   ├─ Main.wm.addKeybinding('toggle-panel', Super+V) ─▶ D-Bus Toggle ─┤
+  ├─ 顶栏 PanelMenu 托盘指示器（icons/clip-kit-symbolic.svg）左键 ─▶ D-Bus Toggle ─┤
   ├─ D-Bus 服务 org.clipkit.ClipKit.Extension：SetClipboard / ActivatePanel / GetInfo
   │       ├─ SetClipboard：O_NOFOLLOW 打开 spool + fd 校验 + 异步分块读取 ─▶ St.Clipboard.set_content
   │       └─ ActivatePanel：global.get_window_actors() 按 wm_class==app_id 匹配
@@ -32,6 +33,7 @@ GNOME Shell 进程（extension/clip-kit@local/）
 extension/clip-kit@local/
 ├── metadata.json            # uuid=clip-kit@local, shell-version=["51"], settings-schema=org.gnome.shell.extensions.clip-kit
 ├── extension.js
+├── icons/clip-kit-symbolic.svg  # 顶栏托盘图标
 └── schemas/org.gnome.shell.extensions.clip-kit.gschema.xml  # key toggle-panel: as, default ['<Super>v']
 ```
 
@@ -85,10 +87,21 @@ extension/clip-kit@local/
 ### 3.5 防御与清理
 
 - 所有 signal、D-Bus 方法、异步回调体包 try/catch，异常只 `console.debug/warn` 元信息。
-- `disable()`：断 signal、removeKeybinding、unregister D-Bus object、unown bus name、取消全部 pending 请求
+- `disable()`：销毁顶栏托盘指示器、断 signal、removeKeybinding、unregister D-Bus object、unown bus name、取消全部 pending 请求
   与其定时器、清理 spool 残留；不遗留半写 spool 文件。
 - enable 时记录 `keybinding=<bool> allowed=<Main.wm._allowedKeybindings 值>` 元信息用于隔离测试验证。
 - 日志仅 mime/size/ok/错误码等元信息；绝不记录文本/字节/spool 路径或 `e.message`（可能含路径）。
+
+### 3.6 系统托盘图标
+
+- `enable()` 在 GNOME 顶栏右侧 status area 添加原生 `PanelMenu.Button` 指示器（role `clip-kit@local`），
+  图标使用扩展目录内 `icons/clip-kit-symbolic.svg`（`Gio.FileIcon` + `St.Icon` 16px；文件缺失时回退主题图标
+  `edit-paste-symbolic`）；不依赖 AppIndicator/StatusNotifier 扩展。
+- 左键点击调用 app `org.clipkit.ClipKit.Toggle()`，与 `Super+V` 共用同一 `_callAppToggle()` 路径
+  （`NO_AUTO_START`、超时 2 s、失败时 `Main.notify('clip-kit', '剪贴板服务未运行')`）。
+- 指示器创建失败仅记 debug 元信息，不影响捕获/写回/热键；`disable()` 销毁指示器并清理同名旧实例，
+  重复 enable 不叠加图标；enable 日志增加 `[clip-kit] tray indicator ready` 供隔离测试断言。
+- 更新扩展代码后需注销重登（GNOME Shell 会缓存已导入的扩展模块；仅 disable/enable 不会加载新代码）。
 
 ## 4. Spool 文件交接（替代大块 D-Bus payload）
 
@@ -148,7 +161,8 @@ extension/clip-kit@local/
 
 | 场景 | 行为 |
 | ---- | ---- |
-| 扩展未安装/被禁用 | App 常驻；面板顶部显示“GNOME 扩展未连接，剪贴板记录已暂停”；捕获无来源；写回返回错误提示 |
+| 扩展未安装/被禁用 | App 常驻；面板顶部显示“GNOME 扩展未连接，剪贴板记录已暂停”；捕获无来源；写回返回错误提示；顶栏无托盘图标 |
+| 托盘指示器创建失败 | 仅 debug 日志；捕获/写回/热键照常；顶栏无图标 |
 | 扩展与 app 协议版本不一致 | watcher 握手失败视为扩展不可用（online=false），日志 warn（仅版本号） |
 | 扩展 `Toggle` 时 app 未运行 | 扩展以 `NO_AUTO_START` 调用失败后 `Main.notify` 提示服务未运行；不自动拉起 |
 | 重复启动 `clip-kit`/`--daemon` | 检测已有实例后记录 already_running 并退出 0；`clip-kit toggle` 转发 Toggle |
