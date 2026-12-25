@@ -21,7 +21,7 @@ Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪�
 ## 环境要求
 
 - **运行**：GNOME Shell 51 + Wayland 会话（当前仅支持 GNOME Wayland）
-- **构建**：Rust stable（edition 2024）、Make，以及 Linux GUI 构建依赖（Wayland/X11、fontconfig/freetype、EGL、xkbcommon 开发库；CI 使用的 Ubuntu 包列表见 [.github/workflows/ci.yml](.github/workflows/ci.yml)，发布构建见 [.github/workflows/build-setup.yml](.github/workflows/build-setup.yml)）
+- **构建**：Rust stable（edition 2024）、Make，以及 Linux GUI 构建依赖（Wayland/X11、fontconfig/freetype、EGL、xkbcommon 开发库；CI 使用的 Ubuntu 包列表见 [.github/workflows/ci.yml](.github/workflows/ci.yml)，发布构建见 [.github/build-setup.yml](.github/build-setup.yml)）
 - **安装脚本**：`glib-compile-schemas`、`gsettings`、`python3`
 - **可选**：`gtk-update-icon-cache`（安装脚本刷新用户图标缓存，缺失时告警）；`uv`（`make setup` 通过 `uvx pre-commit` 安装 Git hooks）；`cargo-audit` 与 `cargo-deny`（`make tools` 安装，供 `make audit` 使用）
 
