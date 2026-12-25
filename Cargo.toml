@@ -5,14 +5,25 @@ description = "A desktop clipboard manager GUI built with GPUI."
 edition = "2024"
 license = "MIT"
 publish = false
+repository = "https://github.com/Zephyruston/clip-kit"
 
 [profile.release]
 codegen-units = 1
 lto = "thin"
 strip = "symbols"
 
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
+
 [lints.rust]
 unsafe_code = "forbid"
+
+[package.metadata.dist]
+dist = true
+# Bundle the GNOME Shell extension, assets and user-level installer in the release archive.
+include = ["extension", "assets", "scripts/install-gnome.sh"]
 
 [dependencies]
 dirs = "7.0.0"

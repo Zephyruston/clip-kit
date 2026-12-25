@@ -1,0 +1,22 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for 'dist'
+[dist]
+# The preferred dist version to use in CI (Cargo.toml SemVer syntax)
+cargo-dist-version = "0.32.0"
+# CI backends to support
+ci = "github"
+# The installers to generate for each app
+installers = ["shell"]
+# Target platforms to build apps for (Rust target-triple syntax)
+# clip-kit is a GNOME Wayland desktop app and only ships Linux builds.
+targets = ["x86_64-unknown-linux-gnu"]
+# Path that installers should place binaries in
+install-path = "~/.local/bin"
+# Whether to install an updater program
+install-updater = false
+# Extra build steps (system libraries for GPUI/Wayland) injected before `dist build`.
+github-build-setup = "build-setup.yml"
+# Keep actions pinned consistently with .github/workflows/ci.yml.
+github-action-commits = { "actions/checkout" = "v7.0.1" }

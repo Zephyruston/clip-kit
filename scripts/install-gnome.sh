@@ -5,9 +5,16 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+if [[ -d "${SCRIPT_DIR}/extension" && -d "${SCRIPT_DIR}/assets" ]]; then
+    REPO_ROOT="$SCRIPT_DIR"
+else
+    REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+fi
 
 BIN_SRC="${REPO_ROOT}/target/release/clip-kit"
+if [[ ! -f "$BIN_SRC" && -f "${REPO_ROOT}/clip-kit" ]]; then
+    BIN_SRC="${REPO_ROOT}/clip-kit"
+fi
 DRY_RUN=0
 UNINSTALL=0
 
@@ -32,7 +39,7 @@ Usage: scripts/install-gnome.sh [OPTIONS]
 Install (or uninstall) clip-kit for the current user on GNOME Wayland.
 
 Options:
-  --binary PATH     Source clip-kit binary (default: target/release/clip-kit)
+  --binary PATH     Source clip-kit binary (default: target/release/clip-kit, or ./clip-kit in a release archive)
   --dry-run         Print planned actions and conflict warnings without writing
   --uninstall       Remove the extension and autostart files
   -h, --help        Show this help

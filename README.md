@@ -21,9 +21,35 @@ Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪�
 ## 环境要求
 
 - **运行**：GNOME Shell 51 + Wayland 会话（当前仅支持 GNOME Wayland）
-- **构建**：Rust stable（edition 2024）、Make，以及 Linux GUI 构建依赖（Wayland/X11、fontconfig/freetype、EGL、xkbcommon 开发库；CI 使用的 Ubuntu 包列表见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）
+- **构建**：Rust stable（edition 2024）、Make，以及 Linux GUI 构建依赖（Wayland/X11、fontconfig/freetype、EGL、xkbcommon 开发库；CI 使用的 Ubuntu 包列表见 [.github/workflows/ci.yml](.github/workflows/ci.yml)，发布构建见 [.github/workflows/build-setup.yml](.github/workflows/build-setup.yml)）
 - **安装脚本**：`glib-compile-schemas`、`gsettings`、`python3`
 - **可选**：`gtk-update-icon-cache`（安装脚本刷新用户图标缓存，缺失时告警）；`uv`（`make setup` 通过 `uvx pre-commit` 安装 Git hooks）；`cargo-audit` 与 `cargo-deny`（`make tools` 安装，供 `make audit` 使用）
+
+## 发布与分发
+
+分发策略：**以 tar.xz 归档 + 用户态安装脚本为主**；后续如 Fedora 侧有明确需求，再评估 RPM（见 `docs/specs/99-key-decisions.md` D19）。
+
+发布由 [cargo-dist](https://axodotdev.github.io/cargo-dist/) 生成 `.github/workflows/release.yml`，目标平台为 `x86_64-unknown-linux-gnu`（GNOME Wayland 桌面应用，仅构建 Linux）；推送 `vX.Y.Z` tag 后自动构建归档、校验和与安装脚本并创建 [GitHub Release](https://github.com/Zephyruston/clip-kit/releases)。配置位于 `dist-workspace.toml`，构建依赖由 `.github/workflows/build-setup.yml` 注入；修改配置后运行 `dist generate` 并提交生成物。
+
+Release 附件包含：
+
+- `clip-kit-x86_64-unknown-linux-gnu.tar.xz` 与 `.sha256`（完整用户态安装包：`clip-kit` 二进制、`extension/clip-kit@local/`、`assets/`、`install-gnome.sh`、`LICENSE`、`README.md`）
+- `clip-kit-installer.sh`（只安装二进制到 `~/.local/bin/clip-kit`，不安装扩展）
+- `sha256.sum` 与源码包
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/Zephyruston/clip-kit/releases/latest/download/clip-kit-x86_64-unknown-linux-gnu.tar.xz \
+  -o clip-kit.tar.xz
+tar -xf clip-kit.tar.xz
+cd clip-kit-x86_64-unknown-linux-gnu
+./install-gnome.sh --dry-run   # 只读检查
+./install-gnome.sh             # 安装二进制、扩展、schema、desktop entry、图标与 autostart
+```
+
+归档内的 `install-gnome.sh` 会自动识别归档根目录和同目录的 `clip-kit` 二进制；在仓库工作区中仍可执行 `scripts/install-gnome.sh`，并可用 `--binary <PATH>` 指定任意二进制。
+
+后续如 Fedora 侧出现明确需求，再评估增加 RPM（可打包扩展文件，但启用扩展仍需用户侧执行 `gnome-extensions enable clip-kit@local`，且与 GNOME Shell 51 版本耦合；可优先考虑 COPR 分发）。
 
 ## 安装（GNOME Wayland）
 
