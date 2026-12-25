@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use futures::StreamExt as _;
 use serde::Deserialize;
 use thiserror::Error;
-use zbus::blocking::connection::Builder as ConnectionBuilder;
-use zbus::blocking::fdo::DBusProxy;
-use zbus::blocking::{Connection, Proxy};
+use zbus::connection::Builder as ConnectionBuilder;
+use zbus::fdo::DBusProxy;
+use zbus::{Connection, Proxy};
 
 use crate::content::{Content, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, mime_allowed, text_mime_allowed};
 use crate::spool::{Spool, SpoolError};
@@ -80,9 +81,7 @@ impl ExtensionClient {
     }
 
     pub fn connect_with_timeout(timeout: Duration) -> Result<Self, BridgeError> {
-        let conn = ConnectionBuilder::session()?
-            .method_timeout(timeout)
-            .build()?;
+        let conn = zbus::block_on(ConnectionBuilder::session().method_timeout(timeout).build())?;
         Ok(Self {
             conn: Arc::new(conn),
         })
@@ -96,26 +95,37 @@ impl ExtensionClient {
         let Ok(name) = zbus::names::BusName::try_from(EXT_BUS_NAME) else {
             return false;
         };
-        let Ok(dbus) = DBusProxy::new(self.conn.as_ref()) else {
-            return false;
-        };
-        dbus.name_has_owner(name).unwrap_or(false)
+        zbus::block_on(async {
+            let Ok(dbus) = DBusProxy::new(self.conn.as_ref()).await else {
+                return false;
+            };
+            dbus.name_has_owner(name).await.unwrap_or(false)
+        })
     }
 
     pub fn get_info(&self) -> Result<ExtensionInfo, BridgeError> {
+        zbus::block_on(self.get_info_async())
+    }
+
+    async fn get_info_async(&self) -> Result<ExtensionInfo, BridgeError> {
         let proxy = Proxy::new(
             self.conn.as_ref(),
             EXT_BUS_NAME,
             EXT_OBJECT_PATH,
             EXT_INTERFACE,
-        )?;
-        let raw: String = proxy.call("GetInfo", &())?;
+        )
+        .await?;
+        let raw: String = proxy.call("GetInfo", &()).await?;
         serde_json::from_str(&raw).map_err(|error| BridgeError::InvalidInfo(error.to_string()))
     }
 
     /// Fetch extension info and verify protocol compatibility.
     pub fn handshake(&self) -> Result<ExtensionInfo, BridgeError> {
-        let info = self.get_info()?;
+        zbus::block_on(self.handshake_async())
+    }
+
+    async fn handshake_async(&self) -> Result<ExtensionInfo, BridgeError> {
+        let info = self.get_info_async().await?;
         if info.protocol != PROTOCOL_VERSION {
             return Err(BridgeError::ProtocolMismatch {
                 expected: PROTOCOL_VERSION,
@@ -133,37 +143,48 @@ impl ExtensionClient {
         write_id: u64,
     ) -> Result<bool, BridgeError> {
         let path = spool_path.to_str().ok_or(SpoolError::InvalidPath)?;
-        let proxy = Proxy::new(
-            self.conn.as_ref(),
-            EXT_BUS_NAME,
-            EXT_OBJECT_PATH,
-            EXT_INTERFACE,
-        )?;
-        let ok: bool = proxy.call("SetClipboard", &(mime, size, path, write_id))?;
-        Ok(ok)
+        zbus::block_on(async {
+            let proxy = Proxy::new(
+                self.conn.as_ref(),
+                EXT_BUS_NAME,
+                EXT_OBJECT_PATH,
+                EXT_INTERFACE,
+            )
+            .await?;
+            let ok: bool = proxy
+                .call("SetClipboard", &(mime, size, path, write_id))
+                .await?;
+            Ok(ok)
+        })
     }
 
     pub fn activate_panel(&self, app_id: &str, center: bool) -> Result<bool, BridgeError> {
-        let proxy = Proxy::new(
-            self.conn.as_ref(),
-            EXT_BUS_NAME,
-            EXT_OBJECT_PATH,
-            EXT_INTERFACE,
-        )?;
-        let ok: bool = proxy.call("ActivatePanel", &(app_id, center))?;
-        Ok(ok)
+        zbus::block_on(async {
+            let proxy = Proxy::new(
+                self.conn.as_ref(),
+                EXT_BUS_NAME,
+                EXT_OBJECT_PATH,
+                EXT_INTERFACE,
+            )
+            .await?;
+            let ok: bool = proxy.call("ActivatePanel", &(app_id, center)).await?;
+            Ok(ok)
+        })
     }
 
     /// Ask the app service to toggle the panel (used by tests / CLI integration).
     pub fn toggle_app(&self) -> Result<(), BridgeError> {
-        let proxy = Proxy::new(
-            self.conn.as_ref(),
-            APP_BUS_NAME,
-            APP_OBJECT_PATH,
-            APP_INTERFACE,
-        )?;
-        let _: () = proxy.call("Toggle", &())?;
-        Ok(())
+        zbus::block_on(async {
+            let proxy = Proxy::new(
+                self.conn.as_ref(),
+                APP_BUS_NAME,
+                APP_OBJECT_PATH,
+                APP_INTERFACE,
+            )
+            .await?;
+            let _: () = proxy.call("Toggle", &()).await?;
+            Ok(())
+        })
     }
 }
 
@@ -172,24 +193,33 @@ impl ExtensionClient {
 /// Used as a cheap preflight before opening the store/spool so a duplicate launch
 /// does not run orphan cleanup against a live instance.
 pub fn running_instance_exists() -> Result<bool, BridgeError> {
-    let conn = ConnectionBuilder::session()?
-        .method_timeout(Duration::from_secs(2))
-        .build()?;
+    let conn = zbus::block_on(
+        ConnectionBuilder::session()
+            .method_timeout(Duration::from_secs(2))
+            .build(),
+    )?;
     let name = zbus::names::BusName::try_from(APP_BUS_NAME)
         .map_err(|_| BridgeError::Startup("invalid app bus name".to_owned()))?;
-    let dbus = DBusProxy::new(&conn)?;
-    Ok(dbus.name_has_owner(name)?)
+    zbus::block_on(async {
+        let dbus = DBusProxy::new(&conn).await?;
+        Ok(dbus.name_has_owner(name).await?)
+    })
 }
 
 /// Toggle the panel of a running clip-kit app (CLI `clip-kit toggle`).
 pub fn toggle_running_app() -> Result<(), BridgeError> {
-    let conn = ConnectionBuilder::session()?
-        .method_timeout(Duration::from_secs(2))
-        .build()?;
-    let proxy = Proxy::new(&conn, APP_BUS_NAME, APP_OBJECT_PATH, APP_INTERFACE)?;
-    let _: Option<()> =
-        proxy.call_with_flags("Toggle", zbus::proxy::MethodFlags::NoAutoStart.into(), &())?;
-    Ok(())
+    let conn = zbus::block_on(
+        ConnectionBuilder::session()
+            .method_timeout(Duration::from_secs(2))
+            .build(),
+    )?;
+    zbus::block_on(async {
+        let proxy = Proxy::new(&conn, APP_BUS_NAME, APP_OBJECT_PATH, APP_INTERFACE).await?;
+        let _: Option<()> = proxy
+            .call_with_flags("Toggle", zbus::proxy::MethodFlags::NO_AUTO_START, &())
+            .await?;
+        Ok(())
+    })
 }
 
 /// Write content back to the system clipboard through the extension.
@@ -345,33 +375,35 @@ impl AppServer {
             .name("clipkit-dbus".to_owned())
             .spawn(move || {
                 let service = AppService::new(core_tx, ui_tx, spool);
-                let connection = ConnectionBuilder::session()
-                    .and_then(|builder| builder.serve_at(APP_OBJECT_PATH, service))
-                    .and_then(|builder| builder.method_timeout(EXTENSION_WRITE_TIMEOUT).build());
-                match connection {
-                    Ok(connection) => {
-                        // DoNotQueue only: never queue behind or replace an existing instance.
-                        let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
-                        match connection.request_name_with_flags(APP_BUS_NAME, flags) {
-                            Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => {
-                                let _ = ready_tx.send(Ok(()));
-                                let _ = shutdown_rx.recv();
-                                drop(connection);
-                            }
-                            Ok(reply) => {
-                                tracing::debug!(event = "dbus_name_unavailable", reply = %reply);
-                                let _ = ready_tx.send(Err(BridgeError::AlreadyRunning));
-                            }
-                            Err(zbus::Error::NameTaken) => {
-                                let _ = ready_tx.send(Err(BridgeError::AlreadyRunning));
-                            }
-                            Err(error) => {
-                                let _ = ready_tx.send(Err(BridgeError::Dbus(error)));
-                            }
+                let setup: Result<Connection, BridgeError> = zbus::block_on(async {
+                    let connection = ConnectionBuilder::session()
+                        .serve_at(APP_OBJECT_PATH, service)
+                        .method_timeout(EXTENSION_WRITE_TIMEOUT)
+                        .build()
+                        .await?;
+                    // DoNotQueue only: never queue behind or replace an existing instance.
+                    let flags = zbus::fdo::RequestNameFlags::DO_NOT_QUEUE;
+                    match connection
+                        .request_name_with_flags(APP_BUS_NAME, flags)
+                        .await
+                    {
+                        Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => Ok(connection),
+                        Ok(reply) => {
+                            tracing::debug!(event = "dbus_name_unavailable", reply = %reply);
+                            Err(BridgeError::AlreadyRunning)
                         }
+                        Err(zbus::Error::NameTaken) => Err(BridgeError::AlreadyRunning),
+                        Err(error) => Err(BridgeError::Dbus(error)),
+                    }
+                });
+                match setup {
+                    Ok(connection) => {
+                        let _ = ready_tx.send(Ok(()));
+                        let _ = shutdown_rx.recv();
+                        let _ = zbus::block_on(connection.close());
                     }
                     Err(error) => {
-                        let _ = ready_tx.send(Err(BridgeError::Dbus(error)));
+                        let _ = ready_tx.send(Err(error));
                     }
                 }
             })?;
@@ -437,7 +469,7 @@ impl ExtensionWatcher {
 
     fn stop(&mut self) -> Result<(), BridgeError> {
         if let Some(conn) = self.shutdown.take() {
-            let _ = conn.close();
+            let _ = zbus::block_on(conn.close());
         }
         if let Some(join) = self.join.take() {
             return join_with_timeout(join, Duration::from_secs(2));
@@ -454,8 +486,8 @@ impl Drop for ExtensionWatcher {
     }
 }
 
-fn extension_handshake_online(client: &ExtensionClient) -> bool {
-    match client.handshake() {
+async fn extension_handshake_online_async(client: &ExtensionClient) -> bool {
+    match client.handshake_async().await {
         Ok(_) => true,
         Err(BridgeError::ProtocolMismatch { expected, got }) => {
             tracing::warn!(event = "extension_protocol_mismatch", expected, got);
@@ -472,56 +504,67 @@ fn extension_handshake_online(client: &ExtensionClient) -> bool {
 pub fn spawn_extension_watcher(
     events: Sender<BridgeEvent>,
 ) -> Result<ExtensionWatcher, BridgeError> {
-    let conn = ConnectionBuilder::session()?
-        .method_timeout(EXTENSION_WRITE_TIMEOUT)
-        .build()?;
+    let conn = zbus::block_on(
+        ConnectionBuilder::session()
+            .method_timeout(EXTENSION_WRITE_TIMEOUT)
+            .build(),
+    )?;
     let control_conn = conn.clone();
-    let dbus = DBusProxy::new(&conn)?;
     let Ok(name) = zbus::names::BusName::try_from(EXT_BUS_NAME) else {
         return Err(BridgeError::Startup(
             "invalid extension bus name".to_owned(),
         ));
     };
-    // Subscribe before the initial probe so an owner change between the two
-    // steps is delivered through the stream instead of being missed.
-    let stream = dbus.receive_name_owner_changed_with_args(&[(0, EXT_BUS_NAME)])?;
-    let initial = dbus.name_has_owner(name)?;
     let client = ExtensionClient::with_connection(Arc::new(conn.clone()));
     let join = thread::Builder::new()
         .name("clipkit-ext-watch".to_owned())
         .spawn(move || {
             let _keep_conn = conn;
-            let initial_online = if initial {
-                extension_handshake_online(&client)
-            } else {
-                false
-            };
-            if events
-                .send(BridgeEvent::ExtensionStatus {
-                    online: initial_online,
-                })
-                .is_err()
-            {
-                return;
-            }
-            for signal in stream {
-                let owned = signal
-                    .args()
-                    .map(|args| args.new_owner().as_ref().is_some())
-                    .unwrap_or(false);
-                let online = if owned {
-                    extension_handshake_online(&client)
+            zbus::block_on(async move {
+                let Ok(dbus) = DBusProxy::new(&_keep_conn).await else {
+                    return;
+                };
+                // Subscribe before the initial probe so an owner change between the two
+                // steps is delivered through the stream instead of being missed.
+                let Ok(mut stream) = dbus
+                    .receive_name_owner_changed_with_args(&[(0, EXT_BUS_NAME)])
+                    .await
+                else {
+                    return;
+                };
+                let initial = dbus.name_has_owner(name).await.unwrap_or(false);
+                let initial_online = if initial {
+                    extension_handshake_online_async(&client).await
                 } else {
                     false
                 };
                 if events
-                    .send(BridgeEvent::ExtensionStatus { online })
+                    .send(BridgeEvent::ExtensionStatus {
+                        online: initial_online,
+                    })
                     .is_err()
                 {
-                    break;
+                    return;
                 }
-            }
-            drop(dbus);
+                while let Some(signal) = stream.next().await {
+                    let owned = signal
+                        .args()
+                        .map(|args| args.new_owner().as_ref().is_some())
+                        .unwrap_or(false);
+                    let online = if owned {
+                        extension_handshake_online_async(&client).await
+                    } else {
+                        false
+                    };
+                    if events
+                        .send(BridgeEvent::ExtensionStatus { online })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                drop(dbus);
+            });
         })?;
     Ok(ExtensionWatcher {
         shutdown: Some(control_conn),
@@ -656,7 +699,7 @@ mod tests {
         if std::env::var_os("CLIPKIT_TEST_ISOLATED_BUS").is_none() {
             return;
         }
-        let connection = zbus::blocking::Connection::session().expect("session bus");
+        let connection = zbus::block_on(Connection::session()).expect("session bus");
         let temp = tempfile::tempdir().unwrap();
         let spool = open_test_spool(temp.path());
         let store = Store::open_at(temp.path().join("data")).unwrap();
@@ -666,15 +709,20 @@ mod tests {
         let server = AppServer::start(worker.sender(), ui_tx, spool.clone()).unwrap();
         let client = ExtensionClient::connect().unwrap();
 
-        let proxy = Proxy::new(&connection, APP_BUS_NAME, APP_OBJECT_PATH, APP_INTERFACE).unwrap();
-        let version: u32 = proxy.call("GetProtocolVersion", &()).unwrap();
+        let proxy = zbus::block_on(Proxy::new(
+            &connection,
+            APP_BUS_NAME,
+            APP_OBJECT_PATH,
+            APP_INTERFACE,
+        ))
+        .unwrap();
+        let version: u32 = zbus::block_on(proxy.call("GetProtocolVersion", &())).unwrap();
         assert_eq!(version, PROTOCOL_VERSION);
 
         let path = spool.write("hello".as_bytes()).unwrap();
         let path_str = path.to_str().unwrap().to_owned();
-        let ok: bool = proxy
-            .call("Capture", &("text/plain", 5u64, path_str, 0u64))
-            .unwrap();
+        let ok: bool =
+            zbus::block_on(proxy.call("Capture", &("text/plain", 5u64, path_str, 0u64))).unwrap();
         assert!(ok);
         match events_rx.recv_timeout(Duration::from_secs(2)).unwrap() {
             CoreEvent::HistoryChanged => {}

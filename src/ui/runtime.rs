@@ -876,34 +876,27 @@ mod tests {
         }
     }
 
-    fn connect(address: &str) -> zbus::blocking::Connection {
-        zbus::blocking::connection::Builder::address(address)
-            .expect("builder")
-            .build()
-            .expect("connection")
+    fn connect(address: &str) -> zbus::Connection {
+        zbus::block_on(zbus::connection::Builder::address(address).build()).expect("connection")
     }
 
-    fn start_mock(
-        address: &str,
-        accept: bool,
-    ) -> (zbus::blocking::Connection, Arc<Mutex<Vec<MockCall>>>) {
+    fn start_mock(address: &str, accept: bool) -> (zbus::Connection, Arc<Mutex<Vec<MockCall>>>) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let service = MockExtension {
             accept,
             calls: calls.clone(),
         };
-        let connection = zbus::blocking::connection::Builder::address(address)
-            .expect("builder")
-            .serve_at(EXT_OBJECT_PATH, service)
-            .expect("serve")
-            .build()
-            .expect("service connection");
-        connection
-            .request_name_with_flags(
-                crate::bridge::EXT_BUS_NAME,
-                zbus::fdo::RequestNameFlags::DoNotQueue.into(),
-            )
-            .expect("own extension name");
+        let connection = zbus::block_on(
+            zbus::connection::Builder::address(address)
+                .serve_at(EXT_OBJECT_PATH, service)
+                .build(),
+        )
+        .expect("service connection");
+        zbus::block_on(connection.request_name_with_flags(
+            crate::bridge::EXT_BUS_NAME,
+            zbus::fdo::RequestNameFlags::DO_NOT_QUEUE,
+        ))
+        .expect("own extension name");
         (connection, calls)
     }
 

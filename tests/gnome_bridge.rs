@@ -17,7 +17,7 @@ use clip_kit::content::Content;
 use clip_kit::spool::Spool;
 use clip_kit::store::{ItemKind, ItemView, Store};
 use clip_kit::worker::{CoreCommand, CoreEvent, WorkerHandle};
-use zbus::blocking::Proxy;
+use zbus::Proxy;
 
 const EXT_UUID: &str = "clip-kit@local";
 const SHELL_EXT_INTERFACE: &str = "org.gnome.Shell.Extensions";
@@ -368,26 +368,26 @@ fn gnome_bridge_end_to_end() {
     std::thread::sleep(Duration::from_millis(200));
 
     // E8: malformed / out-of-tree / symlink spool requests are rejected and cleaned up.
-    let app_proxy = Proxy::new(
-        &zbus::blocking::Connection::session().expect("session bus"),
+    let app_conn = zbus::block_on(zbus::Connection::session()).expect("session bus");
+    let app_proxy = zbus::block_on(Proxy::new(
+        &app_conn,
         bridge::APP_BUS_NAME,
         bridge::APP_OBJECT_PATH,
         bridge::APP_INTERFACE,
-    )
+    ))
     .expect("app proxy");
     let bad_path = spool.write(b"abc").expect("write bad spool");
     let bad_path_str = bad_path.to_str().expect("path utf8").to_owned();
-    let accepted: bool = app_proxy
-        .call("Capture", &("text/plain", 99u64, bad_path_str, 0u64))
-        .expect("call Capture");
+    let accepted: bool =
+        zbus::block_on(app_proxy.call("Capture", &("text/plain", 99u64, bad_path_str, 0u64)))
+            .expect("call Capture");
     assert!(!accepted);
     assert!(!bad_path.exists());
-    let outside_accepted: bool = app_proxy
-        .call(
-            "Capture",
-            &("text/plain", 1u64, "/etc/passwd".to_owned(), 0u64),
-        )
-        .expect("call Capture outside");
+    let outside_accepted: bool = zbus::block_on(app_proxy.call(
+        "Capture",
+        &("text/plain", 1u64, "/etc/passwd".to_owned(), 0u64),
+    ))
+    .expect("call Capture outside");
     assert!(!outside_accepted);
 
     let outside_file = temp.path().join("outside-target.txt");
@@ -402,16 +402,17 @@ fn gnome_bridge_end_to_end() {
     let _ = std::fs::remove_file(&link_path);
 
     // E7: disabling the extension takes it offline and writeback fails without wl-clipboard fallback.
-    let shell_proxy = Proxy::new(
-        &zbus::blocking::Connection::session().expect("session bus"),
+    let shell_conn = zbus::block_on(zbus::Connection::session()).expect("session bus");
+    let shell_proxy = zbus::block_on(Proxy::new(
+        &shell_conn,
         "org.gnome.Shell.Extensions",
         SHELL_EXT_PATH,
         SHELL_EXT_INTERFACE,
-    )
+    ))
     .expect("shell extensions proxy");
-    let disabled: bool = shell_proxy
-        .call("DisableExtension", &(EXT_UUID.to_owned(),))
-        .expect("disable extension");
+    let disabled: bool =
+        zbus::block_on(shell_proxy.call("DisableExtension", &(EXT_UUID.to_owned(),)))
+            .expect("disable extension");
     assert!(disabled, "DisableExtension returned false");
     let offline = wait_until(Duration::from_secs(5), || (!ext.is_online()).then_some(()));
     assert!(offline.is_some(), "extension did not go offline");
@@ -471,9 +472,9 @@ fn gnome_bridge_end_to_end() {
         "spool must be clean after failed writeback"
     );
 
-    let enabled: bool = shell_proxy
-        .call("EnableExtension", &(EXT_UUID.to_owned(),))
-        .expect("enable extension");
+    let enabled: bool =
+        zbus::block_on(shell_proxy.call("EnableExtension", &(EXT_UUID.to_owned(),)))
+            .expect("enable extension");
     assert!(enabled, "EnableExtension returned false");
     let re_online = wait_until(Duration::from_secs(10), || {
         ext.is_online().then(|| ext.handshake().ok()).flatten()

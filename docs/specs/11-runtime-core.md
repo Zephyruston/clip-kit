@@ -19,7 +19,7 @@ Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-m
 │ 核心 worker 线程（独占 Store + 图片解码/缩略图 + WriteGuard）           │
 │        ▲ 捕获入队（CaptureJob）/ 查询                                           │
 │        │                                                               │
-│ D-Bus 桥线程（zbus blocking + 本进程服务循环）                          │
+│ D-Bus 桥线程（zbus 6 async 连接，专用线程内 block_on 驱动）              │
 │   - 导出 org.clipkit.ClipKit；调用 org.clipkit.ClipKit.Extension       │
 │   - 收 Capture/Toggle/CLI；维护扩展 bus name 在线状态                   │
 └────────────────────────────────────────────────────────────────────────┘
@@ -28,7 +28,8 @@ Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-m
 约束：
 
 - `Store`（`rusqlite::Connection`）只被核心 worker 线程拥有，不共享 `Mutex`；线程间用有界/无界 channel 通信。
-- D-Bus 桥线程：zbus blocking connection 在一个专用线程；处理 `Capture` 时把 spool 文件路径解析为受限读取任务交给
+- D-Bus 桥线程：zbus 6 async 连接由专用线程中的 `zbus::block_on`（default-rt/zruntime）驱动，对外保持同步桥接口；
+  处理 `Capture` 时把 spool 文件路径解析为受限读取任务交给
   worker 前先完成路径/大小校验，spool 文件读取与 DB 写入都在 worker/后台执行；不在主线程。
 - GPUI 主线程通过 `AsyncApp`/channel 接收事件：启动 D-Bus 线程时传入一个唤醒前景任务的 sender；UI 侧用
   `cx.spawn` 消费 channel 并更新 Entity/`cx.notify()`。

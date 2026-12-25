@@ -159,3 +159,17 @@
 - 质量门禁：`make verify`、`make security`、`make test-gnome-isolated`、`make test-install-gnome` 通过（见 E2）
 - 独立评审：E2 已记录有效问题修复与延期项
 - 遗留缺口与下一动作：MOD-002 verified；开始 Phase 4 / MOD-003；真实物理热键/焦点仍留 MOD-004 真机 Demo
+
+### E4 — 2026-12-25 — zbus 6 migration
+
+- 来源：user（要求将直接依赖 zbus 更新到 6.8 并完成适配）
+- 代码版本：当前工作区
+- 状态变化：verified（不变）
+- Demo 验收变化：accepted（不变）
+- 用户决定与继续授权：用户要求更新 zbus 并做适配
+- 命令或操作：`cargo remove zbus` + `cargo add zbus@6.8.0 --no-default-features --features default-rt,proxy,service,tracing`（兼容更新 `libc 0.2.192`、`thiserror 2.0.24` 一并保留）；适配 `src/bridge.rs`、`src/ui/runtime.rs` 测试与 `tests/gnome_bridge.rs` 到 zbus 6 async API，使用专用线程内 `zbus::block_on` 保持同步桥接口；更新 `docs/specs/11-runtime-core.md`、`99-key-decisions.md` D16、`93-improvements-review.md` IMP-002 与 AI 上下文
+- 预期结果：应用直接依赖 zbus 6.8.0，`AppServer`/`ExtensionWatcher`/`ExtensionClient`/`toggle`/写回与隔离测试行为不变；`Cargo.lock` 保留 gpui 依赖链传递的 zbus 5.19 且安全门禁通过
+- 实际结果：`make verify` 通过（112 tests，debug/release 构建成功）；`make test-gnome-isolated` 退出 0（全部 PASS，含扩展加载/事件 watcher、Rust bridge 端到端、禁用/重建、CLI/单实例、生产二进制 SIGTERM、日志与隔离断言）；`make security` 输出 `advisories ok, bans ok, licenses ok, sources ok`（zbus 5.19 仅为 gpui 依赖链传递依赖，重复版本仅 warn）
+- 质量门禁：`make verify`、`make test-gnome-isolated`、`make security` 通过
+- 独立评审：未单独执行（仅依赖版本迁移与等价 API 适配）
+- 遗留缺口与下一动作：待上游 gpui 依赖链统一到 zbus 6 后可移除传递的 zbus 5.19；MOD-002 保持 verified
