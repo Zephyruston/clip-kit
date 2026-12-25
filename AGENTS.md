@@ -84,6 +84,16 @@
 - 每次执行 `git commit` 前，必须激活并完整阅读 `.agents/skills/secret-scan/SKILL.md`，按流程检查暂存改动是否包含凭据或隐私泄露；扫描通过，或剩余项均被确认为假阳性并由用户明确接受后，才能提交。
 - 若通过 `dev-template skills <agent>` 生成专用目录，则读取 `.<agent>/skills/secret-scan/SKILL.md`。不得用 `--no-verify`、降低阈值或批量忽略绕过检查；扫描未完成时不要提交，并明确说明原因。
 
+## 发布流程（cargo-dist）
+
+发布配置位于 `dist-workspace.toml`、`Cargo.toml` 的 `[package.metadata.dist]`、`.github/build-setup.yml`（Linux GUI apt 构建依赖，必须放在 `.github/` 下，不能放在 `.github/workflows/`，否则 GitHub 会把它当成无效 workflow）和由 `dist generate` 生成的 `.github/workflows/release.yml`。`release.yml` 不可手改。
+
+1. **版本发布流程**：更新 `Cargo.toml` 的 `version`，运行 `cargo check` 同步 `Cargo.lock`，`make verify` 通过后提交并推送 `main`；确认 CI 通过后打与版本一致的 `vX.Y.Z` tag 并推送（`git tag vX.Y.Z && git push origin vX.Y.Z`）。tag 已推送后不复用、不移动、不 force-push；发布失败修复后升 patch 版本发新 tag。
+2. **GNOME Shell 版本耦合**：扩展 `extension/clip-kit@local/metadata.json` 的 `shell-version` 当前为 `["51"]`；Fedora/GNOME 升级（如 GNOME 52）后必须适配扩展并更新该字段后重新发版。
+3. **平台范围**：仅构建 `x86_64-unknown-linux-gnu`（ubuntu-22.04 runner，glibc 2.35），不构建 aarch64、macOS 或 Windows。运行机器需具备 Wayland、fontconfig、freetype、EGL、xkbcommon、X11 等常见 Linux GUI 运行库。
+4. **Runner/apt 依赖漂移**：ubuntu-22.04 镜像或 apt 包变化导致发布构建失败时，更新 `.github/build-setup.yml`（与 `.github/workflows/ci.yml` 的 apt 依赖保持一致），重新运行 `dist generate`；发布前本地跑 `make verify` 与 `dist_preflight.py`（或等价的 `dist generate --mode ci --check`、`dist plan`、`dist host --steps=create --tag=vX.Y.Z --output-format=json`）。
+5. **配置改动纪律**：修改 `dist-workspace.toml` 或 `Cargo.toml` 的 dist 配置后，必须运行 `dist generate` 并提交生成的 `.github/workflows/release.yml`；发布后确认 `Release` workflow 成功且 GitHub Release 附件齐全（tar.xz、`.sha256`、`sha256.sum`、`clip-kit-installer.sh`、`source.tar.gz`）。
+
 ## 完成定义
 
 - 需求范围内的行为已实现，未顺手修改无关模块。

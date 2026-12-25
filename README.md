@@ -29,7 +29,22 @@ Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪�
 
 分发策略：**以 tar.xz 归档 + 用户态安装脚本为主**；后续如 Fedora 侧有明确需求，再评估 RPM（见 `docs/specs/99-key-decisions.md` D19）。
 
-发布由 [cargo-dist](https://axodotdev.github.io/cargo-dist/) 生成 `.github/workflows/release.yml`，目标平台为 `x86_64-unknown-linux-gnu`（GNOME Wayland 桌面应用，仅构建 Linux）；推送 `vX.Y.Z` tag 后自动构建归档、校验和与安装脚本并创建 [GitHub Release](https://github.com/Zephyruston/clip-kit/releases)。配置位于 `dist-workspace.toml`，构建依赖由 `.github/workflows/build-setup.yml` 注入；修改配置后运行 `dist generate` 并提交生成物。
+发布由 [cargo-dist](https://axodotdev.github.io/cargo-dist/) 生成 `.github/workflows/release.yml`，目标平台为 `x86_64-unknown-linux-gnu`（GNOME Wayland 桌面应用，仅构建 Linux）；推送 `vX.Y.Z` tag 后自动构建归档、校验和与安装脚本并创建 [GitHub Release](https://github.com/Zephyruston/clip-kit/releases)。配置位于 `dist-workspace.toml`，构建依赖由 `.github/build-setup.yml` 注入；修改配置后运行 `dist generate` 并提交生成物。
+
+发布步骤：
+
+1. 更新 `Cargo.toml` 的 `version`，运行 `cargo check` 同步 `Cargo.lock`，本地 `make verify` 通过并提交推送 `main`。
+2. 如修改了 `dist-workspace.toml` 或 `Cargo.toml` 的 dist 配置，运行 `dist generate` 并提交生成的 `.github/workflows/release.yml`；发布前运行 `dist generate --mode ci --check` 与 `dist_preflight.py` 预检。
+3. 确认 `main` CI 通过后，打与版本一致的 tag 并推送：`git tag vX.Y.Z && git push origin vX.Y.Z`。
+4. 用 `gh run watch <run-id>` 确认 `Release` workflow 成功，并核对 GitHub Release 附件（`.tar.xz`、`.sha256`、`sha256.sum`、`clip-kit-installer.sh`、`source.tar.gz`）。
+
+发布注意事项：
+
+- tag 已推送后不复用、不移动、不 force-push；发布失败修复后升 patch 版本并推送新 tag。
+- 扩展 `metadata.json` 的 `shell-version` 当前为 `["51"]`；GNOME 升级到新版本（如 52）后需适配扩展并更新该字段再发版。
+- 仅构建 `x86_64-unknown-linux-gnu`（Ubuntu 22.04 runner，glibc 2.35），不支持 aarch64、macOS、Windows；运行机器需有 Wayland/fontconfig/freetype/EGL/xkbcommon/X11 等常见 Linux GUI 运行库。
+- `ubuntu-22.04` runner 或 apt 依赖变化导致构建失败时，更新 `.github/build-setup.yml`（不要放进 `.github/workflows/`，否则 GitHub 会把它当成无效 workflow）。
+- Release workflow 生成物不要手改，改配置后一律重新 `dist generate`。
 
 Release 附件包含：
 
