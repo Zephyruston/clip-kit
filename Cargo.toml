@@ -41,7 +41,7 @@ thiserror = "2.0.24"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "ansi", "env-filter"] }
 unicode-segmentation = "1.14.0"
-zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "proxy", "service", "tracing"] }
+zbus = { version = "6.11.0", default-features = false, features = ["default-rt", "proxy", "service", "tracing"] }
 
 [dev-dependencies]
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "test-support"] }
