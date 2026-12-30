@@ -6,7 +6,7 @@
 
 - 项目名称：`clip-kit`。
 - 项目目标：基于 GPUI 的桌面剪贴板 GUI 程序。
-- 当前版本：`0.1.0`。
+- 当前版本：`0.2.0`。
 - 当前状态：M0 全部模块 verified（MOD-001~MOD-004，MOD-004 E3 2026-12-20）；Post-M0 增量 MOD-005 自动粘贴（`docs/specs/31-auto-paste.md`，schema `auto-paste`/`default-paste-keybinding`/`paste-keybindings`）已实现并通过 `make verify`（114 tests）、`make test-gnome-isolated`、`make test-install-gnome`，独立评审修复 2 项，真机成功路径/目标关闭 `no_target`/图片粘贴/`auto-paste=false` 已验证，经用户正式验收为 `verified`（E5；`IMP-018` GUI 配置优化另行设计）；M1 保持 draft，未开始实现。
 - 本地与 CI 的统一命令定义在 `Makefile`。
 - 跨模块/多阶段功能的规格位于 `docs/specs/`（M0 设计：GPUI 主面板 + 轻量 GNOME Shell 扩展，所有剪贴板读写只走扩展，无 `wl-copy`/`wl-paste`），研究备忘位于 `docs/research/`，架构决策见 `docs/adr/0002-gpui-gnome-extension-architecture.md`。
