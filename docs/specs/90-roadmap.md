@@ -7,7 +7,7 @@ Status: stable v1 · Owner: clip-kit · Last updated: 2026-12-19
 | 里程碑 | 用户可见目标 | 范围 | 状态 |
 | ------ | ------------ | ---- | ---- |
 | M0 | 在 GNOME Wayland 上获得完整剪贴板历史体验（与旧 `clip-board` 功能对齐），全部剪贴板读写走 GNOME 扩展 | MOD-001 ~ MOD-004 | verified（MOD-001~004 全部 verified；MOD-004 经用户 E3 接受；真实会话验收完成） |
-| M1 | 扩展到其他 Linux 桌面与分发形态 | Wayland data-control backend（KDE/wlroots/niri/COSMIC）、X11 backend、layer-shell 浮层、Flatpak/系统打包、extensions.gnome.org 评估 | draft |
+| M1 | 扩展到其他 Linux 桌面与分发形态 | Wayland data-control backend（KDE/wlroots/niri/COSMIC）、X11 backend、layer-shell 浮层、Flatpak/系统打包、extensions.gnome.org 评估 | draft（其间 Post-M0 增量 MOD-005 自动粘贴与 MOD-006 GUI 配置按模块看板交付） |
 
 ## 2. M0 范围（当前里程碑）
 

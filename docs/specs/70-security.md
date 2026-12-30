@@ -18,6 +18,7 @@ Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-m
 | 密码管理器内容被记录 | 检测 `x-kde-passwordManagerHint` 等提示 MIME 时跳过捕获（未知提示记 debug 元信息，不记内容） |
 | 意外执行外部剪贴板工具 | 生产代码禁止调用 `wl-copy`/`wl-paste`；测试加 PATH stub 断言未调用 |
 | 自动粘贴向错误窗口注入 | 仅向记录且经存活/非面板/未最小化/当前焦点严格匹配校验的先前目标窗口注入；任何不满足/外部剪贴板变化/disable/异常即取消且零按键；可 `auto-paste=false` 完全关闭 |
+| 自动粘贴配置被篡改/非法输入 | 配置仍由扩展 schema 拥有；App 只能通过 `SetAutoPasteConfig` 提交，扩展按白名单语法校验 accelerator 与 `WM_CLASS|accelerator` 后才写入，失败不落 schema；日志只记 ok/错误枚举，不记录配置值/错误原文 |
 | 输入注入被滥用为文本/按键合成 | 仅注入用户配置的粘贴快捷键（modifier/ASCII 字母数字/Insert allowlist），不使用剪贴板内容作为按键输入，不逐字符合成文本，不引入 root/uinput/ydotool/portal；虚拟设备惰性创建、disable 丢弃引用 |
 
 非目标（M0）：磁盘加密、屏幕锁定时暂停捕获（GNOME 锁定会话结束/可后续加）、防同 UID 恶意软件读取本地数据文件、

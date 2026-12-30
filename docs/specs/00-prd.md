@@ -51,7 +51,7 @@ Super+V ─▶ 扩展调 app Toggle ─▶ GPUI 面板打开并聚焦搜索框 �
 - M0 不处理富文本 `text/html`、文件 URI 列表；仅纯文本与 PNG/JPEG 图片。
 - M0 不迁移旧 `clip-board` 数据；不改动旧项目的扩展、自启动与快捷键配置（只告警）。
 - 不发布到 extensions.gnome.org，不做 Flatpak/系统级打包。
-- 不做配置 UI、主题切换、多语言切换框架；M0 固定中文字符串与深色外观。
+- 不做通用配置 UI、主题切换、多语言切换框架；M0 固定中文字符串与深色外观；Post-M0 MOD-006 仅提供自动粘贴配置浮层（开关与快捷键）。
 - 不做密码管理器应用级感知以外的内容过滤（见 `70-security.md`）。
 
 ## 5. Users
@@ -78,7 +78,7 @@ Super+V ─▶ 扩展调 app Toggle ─▶ GPUI 面板打开并聚焦搜索框 �
 | Extension D-Bus | bus `org.clipkit.ClipKit.Extension`，对象 `/org/clipkit/ClipKit/Extension`，接口同名 |
 | 数据目录 | `$XDG_DATA_HOME/clip-kit/`（`history.db`、`images/`） |
 | 运行时目录 | `$XDG_RUNTIME_DIR/clip-kit/`（`spool/`） |
-| 协议版本 | `PROTOCOL_VERSION = 1` |
+| 协议版本 | `PROTOCOL_VERSION = 2` |
 
 ## 8. 关联文档
 

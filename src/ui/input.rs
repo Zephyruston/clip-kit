@@ -3,6 +3,7 @@
 //! The core is GPUI-independent so UTF-8/UTF-16 mapping, grapheme editing and
 //! IME preedit/commit behavior can be tested without a window.
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use gpui::{
@@ -381,6 +382,7 @@ pub struct SearchInput {
     placeholder: SharedString,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    last_scroll_x: Cell<Pixels>,
 }
 
 impl EventEmitter<SearchInputChanged> for SearchInput {}
@@ -393,6 +395,7 @@ impl SearchInput {
             placeholder: placeholder.into(),
             last_layout: None,
             last_bounds: None,
+            last_scroll_x: Cell::new(px(0.)),
         }
     }
 
@@ -402,6 +405,17 @@ impl SearchInput {
 
     pub fn content(&self) -> &str {
         self.core.content()
+    }
+
+    /// Replace the field contents programmatically (for prefilled form
+    /// fields) and notify listeners/renderers.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let changed = self.core.clear();
+        let inserted = self.core.replace_text_in_range(None, text);
+        if changed || inserted {
+            cx.emit(SearchInputChanged);
+            cx.notify();
+        }
     }
 
     fn emit_if_changed(&mut self, changed: bool, cx: &mut Context<Self>) {
@@ -570,8 +584,9 @@ impl SearchInput {
         if position.y > bounds.bottom() {
             return self.core.byte_len();
         }
-        self.core
-            .normalize_offset(line.closest_index_for_x(position.x - bounds.left()))
+        self.core.normalize_offset(
+            line.closest_index_for_x(position.x - bounds.left() + self.last_scroll_x.get()),
+        )
     }
 }
 
@@ -750,6 +765,33 @@ struct PrepaintState {
     line: Option<ShapedLine>,
     cursor: Option<gpui::PaintQuad>,
     selection: Option<gpui::PaintQuad>,
+    scroll_x: Pixels,
+}
+
+const INPUT_SCROLL_MARGIN: f32 = 6.;
+
+/// Keep the caret visible in a single-line field by scrolling horizontally
+/// only when it would leave the padded viewport; otherwise preserve offset.
+fn scroll_offset(
+    previous: Pixels,
+    cursor_x: Pixels,
+    content_width: Pixels,
+    viewport_width: Pixels,
+    margin: Pixels,
+) -> Pixels {
+    if content_width <= viewport_width || viewport_width <= px(0.) {
+        return px(0.);
+    }
+    let max_scroll = (content_width - viewport_width + margin).max(px(0.));
+    let right_limit = viewport_width - margin;
+    let desired = if cursor_x < previous + margin {
+        cursor_x - margin
+    } else if cursor_x > previous + right_limit {
+        cursor_x - right_limit
+    } else {
+        previous
+    };
+    desired.clamp(px(0.), max_scroll)
 }
 
 impl Element for TextElement {
@@ -845,12 +887,20 @@ impl Element for TextElement {
             .shape_line(display_text, font_size, &runs, None);
 
         let cursor_x = line.x_for_index(cursor.min(display_len));
+        let previous_scroll = input.last_scroll_x.get();
+        let scroll_x = scroll_offset(
+            previous_scroll,
+            cursor_x,
+            line.width(),
+            bounds.size.width,
+            px(INPUT_SCROLL_MARGIN),
+        );
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + cursor_x, bounds.top()),
+                        point(bounds.left() + cursor_x - scroll_x, bounds.top()),
                         size(px(1.5), bounds.bottom() - bounds.top()),
                     ),
                     rgb(INPUT_ACCENT),
@@ -861,11 +911,13 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(
-                            bounds.left() + line.x_for_index(selected_range.start.min(display_len)),
+                            bounds.left() + line.x_for_index(selected_range.start.min(display_len))
+                                - scroll_x,
                             bounds.top(),
                         ),
                         point(
-                            bounds.left() + line.x_for_index(selected_range.end.min(display_len)),
+                            bounds.left() + line.x_for_index(selected_range.end.min(display_len))
+                                - scroll_x,
                             bounds.bottom(),
                         ),
                     ),
@@ -878,6 +930,7 @@ impl Element for TextElement {
             line: Some(line),
             cursor,
             selection,
+            scroll_x,
         }
     }
 
@@ -903,9 +956,10 @@ impl Element for TextElement {
         let Some(line) = prepaint.line.take() else {
             return;
         };
+        let scroll_x = prepaint.scroll_x;
         if line
             .paint(
-                bounds.origin,
+                point(bounds.left() - scroll_x, bounds.top()),
                 window.line_height(),
                 gpui::TextAlign::Left,
                 None,
@@ -926,6 +980,7 @@ impl Element for TextElement {
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.last_scroll_x.set(scroll_x);
         });
     }
 }
@@ -945,6 +1000,7 @@ impl Render for SearchInput {
             .gap(px(4.))
             .w_full()
             .h_full()
+            .overflow_hidden()
             .key_context("SearchInput")
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
@@ -1002,6 +1058,34 @@ impl Render for SearchInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_offset_keeps_caret_visible_and_preserves_stable_offset() {
+        let margin = px(6.);
+        // Content fits: never scroll.
+        assert_eq!(
+            scroll_offset(px(0.), px(80.), px(80.), px(100.), margin),
+            px(0.)
+        );
+        // Caret at end scrolls so it sits inside the right margin.
+        let at_end = scroll_offset(px(0.), px(200.), px(200.), px(100.), margin);
+        assert_eq!(at_end, px(106.));
+        // Caret moving within the visible window preserves the scroll offset.
+        assert_eq!(
+            scroll_offset(at_end, px(150.), px(200.), px(100.), margin),
+            at_end
+        );
+        // Caret moved back to the start scrolls back to zero.
+        assert_eq!(
+            scroll_offset(at_end, px(0.), px(200.), px(100.), margin),
+            px(0.)
+        );
+        // Caret near the left edge scrolls left to reveal the margin.
+        assert_eq!(
+            scroll_offset(px(80.), px(10.), px(300.), px(100.), margin),
+            px(4.)
+        );
+    }
 
     fn core_with(text: &str) -> SearchCore {
         let mut core = SearchCore::new();

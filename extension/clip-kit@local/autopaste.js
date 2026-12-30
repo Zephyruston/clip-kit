@@ -56,7 +56,7 @@ export function parseAccelerator(accelerator) {
     if (typeof accelerator !== 'string')
         return null;
     const text = accelerator.trim();
-    if (text.length === 0)
+    if (text.length === 0 || text.length > 128)
         return null;
     let index = 0;
     const modifiers = [];
@@ -124,6 +124,52 @@ export function resolvePasteAccelerator(bindings, wmClass, wmInstance, defaultAc
     return typeof defaultAccelerator === 'string'
         ? defaultAccelerator.trim()
         : '';
+}
+
+/**
+ * Validate and normalize "WM_CLASS|accelerator" binding entries.
+ *
+ * Empty entries are dropped; every remaining entry must have a non-empty
+ * WM_CLASS, a '|' separator and a parseable accelerator. Returns
+ * {ok: true, bindings} or {ok: false, error: 'invalid_bindings'}.
+ */
+export function validatePasteBindings(bindings) {
+    if (!Array.isArray(bindings))
+        return {ok: false, error: 'invalid_bindings'};
+    const normalized = [];
+    for (const raw of bindings) {
+        if (typeof raw !== 'string')
+            return {ok: false, error: 'invalid_bindings'};
+        const line = raw.trim();
+        if (line.length === 0)
+            continue;
+        const sep = line.indexOf('|');
+        if (sep <= 0)
+            return {ok: false, error: 'invalid_bindings'};
+        const wmClass = line.slice(0, sep).trim();
+        const accelerator = line.slice(sep + 1).trim();
+        if (wmClass.length === 0 || wmClass.length > 128)
+            return {ok: false, error: 'invalid_bindings'};
+        for (const ch of wmClass) {
+            const code = ch.codePointAt(0);
+            if (code < 0x20 || code === 0x7f || ch === ';' || ch === '|')
+                return {ok: false, error: 'invalid_bindings'};
+        }
+        if (!parseAccelerator(accelerator))
+            return {ok: false, error: 'invalid_bindings'};
+        normalized.push(`${wmClass}|${accelerator}`);
+    }
+    return {ok: true, bindings: normalized};
+}
+
+/** Validate a default paste accelerator, returning its trimmed form or null. */
+export function normalizeAccelerator(accelerator) {
+    if (typeof accelerator !== 'string')
+        return null;
+    const trimmed = accelerator.trim();
+    if (!parseAccelerator(trimmed))
+        return null;
+    return trimmed;
 }
 
 /**

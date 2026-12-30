@@ -11,24 +11,25 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity,
-    FocusHandle, Focusable, Font, FontWeight, HighlightStyle, ListAlignment, ListState, Modifiers,
-    ModifiersChangedEvent, ObjectFit, Render, SharedString, StyledText, Subscription, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
-    actions, div, img, list, prelude::*, px, relative, rgb, rgba, size, svg,
+    FocusHandle, Focusable, Font, FontWeight, HighlightStyle, KeyDownEvent, ListAlignment,
+    ListState, Modifiers, ModifiersChangedEvent, ObjectFit, Render, SharedString, StyledText,
+    Subscription, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    WindowKind, WindowOptions, actions, div, img, list, prelude::*, px, relative, rgb, rgba, size,
+    svg,
 };
 
-use crate::bridge::APP_ID;
+use crate::bridge::{APP_ID, AutoPasteConfig};
 use crate::selection::KindFilter;
 use crate::store::{ItemKind, ItemView, MAX_ITEMS};
 use crate::ui::icons::{CLOSE_SVG, STAR_FILLED_SVG, STAR_OUTLINE_SVG, WARNING_SVG};
 use crate::ui::images::{ImageEntry, ImageLoader};
 use crate::ui::input::{self, SearchInput, SearchInputChanged};
-use crate::ui::runtime::{ExtensionHandle, WriteFailure, next_write_id};
+use crate::ui::runtime::{ConfigError, ExtensionHandle, WriteFailure, next_write_id};
 use crate::ui::state::{
     BLUR_CLOSE_DELAY, CLEAR_CONFIRM_WINDOW, ClearClickOutcome, ContentType, PanelUiState,
-    TOAST_DURATION, TextHoverExcerpt, WRITE_TIMEOUT, classify_text, compact_bytes, compact_time,
-    format_bytes, highlight_ranges, image_format_label, text_hover_excerpt, text_line_count,
-    text_needs_hover_preview, text_preview, text_wrap_line_count,
+    TOAST_DURATION, TextHoverExcerpt, ToastKind, WRITE_TIMEOUT, classify_text, compact_bytes,
+    compact_time, format_bytes, highlight_ranges, image_format_label, text_hover_excerpt,
+    text_line_count, text_needs_hover_preview, text_preview, text_wrap_line_count,
 };
 use crate::worker::CoreCommand;
 
@@ -199,9 +200,148 @@ pub struct PanelView {
     row_meta: RefCell<HashMap<i64, RowMeta>>,
     row_render_count: Rc<Cell<usize>>,
     row_render_nanos: Rc<Cell<u64>>,
+    settings_open: bool,
+    settings_loading: bool,
+    settings_loaded: bool,
+    settings_saving: bool,
+    settings_auto_paste: bool,
+    settings_error: Option<String>,
+    settings_request_seq: u64,
+    settings_load_request: Option<u64>,
+    settings_save_request: Option<u64>,
+    settings_default_accelerator: String,
+    settings_bindings: Vec<SettingsBinding>,
+    settings_new_class_input: Entity<SearchInput>,
+    settings_new_accelerator: String,
+    settings_capture: Option<SettingsCapture>,
     _activation: Subscription,
     _focus_sub: Subscription,
     _input_sub: Subscription,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SettingsBinding {
+    wm_class: String,
+    accelerator: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsCapture {
+    Default,
+    Binding(usize),
+    New,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ShortcutCapture {
+    Captured(String),
+    Pending,
+    Cancel,
+    Message(&'static str),
+}
+
+fn parse_settings_bindings(entries: &[String]) -> Vec<SettingsBinding> {
+    entries
+        .iter()
+        .map(|raw| {
+            let line = raw.trim();
+            match line.split_once('|') {
+                Some((wm_class, accelerator)) => SettingsBinding {
+                    wm_class: wm_class.trim().to_owned(),
+                    accelerator: accelerator.trim().to_owned(),
+                },
+                None => SettingsBinding {
+                    wm_class: line.to_owned(),
+                    accelerator: String::new(),
+                },
+            }
+        })
+        .filter(|binding| !binding.wm_class.is_empty() || !binding.accelerator.is_empty())
+        .collect()
+}
+
+fn serialize_settings_bindings(bindings: &[SettingsBinding]) -> Vec<String> {
+    bindings
+        .iter()
+        .map(|binding| format!("{}|{}", binding.wm_class.trim(), binding.accelerator.trim()))
+        .collect()
+}
+
+/// Render an accelerator such as `<Shift><Control>v` as `Shift+Ctrl+V`.
+fn friendly_accelerator(accelerator: &str) -> String {
+    let text = accelerator.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    let mut rest = text;
+    let mut parts: Vec<String> = Vec::new();
+    while rest.starts_with('<') {
+        let Some(end) = rest.find('>') else {
+            return text.to_owned();
+        };
+        let name = rest[1..end].to_ascii_lowercase();
+        rest = &rest[end + 1..];
+        match name.as_str() {
+            "control" | "ctrl" | "primary" => parts.push("Ctrl".to_owned()),
+            "shift" => parts.push("Shift".to_owned()),
+            "alt" | "mod1" => parts.push("Alt".to_owned()),
+            "super" | "meta" => parts.push("Super".to_owned()),
+            "insert" if rest.is_empty() => {
+                parts.push("Insert".to_owned());
+                return parts.join("+");
+            }
+            _ => return text.to_owned(),
+        }
+    }
+    if rest.is_empty() {
+        return text.to_owned();
+    }
+    if rest.eq_ignore_ascii_case("insert") {
+        parts.push("Insert".to_owned());
+    } else if rest.len() == 1 && rest.as_bytes()[0].is_ascii_alphanumeric() {
+        parts.push(rest.to_ascii_uppercase());
+    } else {
+        return text.to_owned();
+    }
+    parts.join("+")
+}
+
+fn shortcut_from_key(key: &str, modifiers: Modifiers) -> ShortcutCapture {
+    let lower = key.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "control" | "ctrl" | "shift" | "alt" | "meta" | "super" | "platform" | "function" | "fn"
+    ) {
+        return ShortcutCapture::Pending;
+    }
+    if lower == "escape" {
+        return ShortcutCapture::Cancel;
+    }
+    if !modifiers.modified() {
+        return ShortcutCapture::Message("快捷键需包含修饰键（Ctrl/Shift/Alt/Super）");
+    }
+    let key_token = if lower == "insert" {
+        "<Insert>".to_owned()
+    } else if lower.len() == 1 && lower.as_bytes()[0].is_ascii_alphanumeric() {
+        lower
+    } else {
+        return ShortcutCapture::Message("仅支持字母、数字或 Insert");
+    };
+    let mut accelerator = String::new();
+    if modifiers.shift {
+        accelerator.push_str("<Shift>");
+    }
+    if modifiers.control {
+        accelerator.push_str("<Control>");
+    }
+    if modifiers.alt {
+        accelerator.push_str("<Alt>");
+    }
+    if modifiers.platform {
+        accelerator.push_str("<Super>");
+    }
+    accelerator.push_str(&key_token);
+    ShortcutCapture::Captured(accelerator)
 }
 
 impl PanelView {
@@ -209,6 +349,7 @@ impl PanelView {
         window.set_window_title(WINDOW_TITLE);
         let input = cx.new(|cx| SearchInput::new(cx, "搜索剪贴板…"));
         let input_focus = input.read(cx).handle();
+        let settings_new_class_input = cx.new(|cx| SearchInput::new(cx, "应用 WM_CLASS，如 kitty"));
         let focus_handle = cx.focus_handle();
         let mut state = PanelUiState::new(deps.ext_online);
         state.reset_for_open();
@@ -245,6 +386,20 @@ impl PanelView {
             row_meta: RefCell::new(HashMap::new()),
             row_render_count: Rc::new(Cell::new(0)),
             row_render_nanos: Rc::new(Cell::new(0)),
+            settings_open: false,
+            settings_loading: false,
+            settings_loaded: false,
+            settings_saving: false,
+            settings_auto_paste: true,
+            settings_error: None,
+            settings_request_seq: 0,
+            settings_load_request: None,
+            settings_save_request: None,
+            settings_default_accelerator: String::new(),
+            settings_bindings: Vec::new(),
+            settings_new_class_input,
+            settings_new_accelerator: String::new(),
+            settings_capture: None,
             _activation: activation,
             _focus_sub: focus_sub,
             _input_sub: input_sub,
@@ -486,6 +641,379 @@ impl PanelView {
 
     pub fn on_ext_status(&mut self, online: bool, cx: &mut Context<Self>) {
         self.state.set_ext_online(online);
+        if self.settings_open {
+            if online && !self.settings_loaded && !self.settings_loading && !self.settings_saving {
+                self.request_settings_load(cx);
+            } else if !online {
+                self.settings_request_seq = self.settings_request_seq.wrapping_add(1);
+                self.settings_load_request = None;
+                self.settings_save_request = None;
+                self.settings_loading = false;
+                self.settings_loaded = false;
+                self.settings_saving = false;
+                self.settings_error = None;
+                self.settings_capture = None;
+            }
+        }
+        cx.notify();
+    }
+
+    fn request_settings_load(&mut self, cx: &mut Context<Self>) {
+        self.settings_request_seq = self.settings_request_seq.wrapping_add(1);
+        let request_id = self.settings_request_seq;
+        self.settings_load_request = None;
+        self.settings_save_request = None;
+        self.settings_loaded = false;
+        self.settings_error = None;
+        if !self.state.ext_online {
+            self.settings_loading = false;
+            cx.notify();
+            return;
+        }
+        self.settings_loading = true;
+        if self.extension.load_auto_paste_config(request_id) {
+            self.settings_load_request = Some(request_id);
+        } else {
+            self.settings_loading = false;
+            self.settings_error = Some(ConfigError::ReadFailed.reason().to_owned());
+        }
+        cx.notify();
+    }
+
+    fn on_open_settings_click(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_open {
+            return;
+        }
+        self.pending_quick_select = None;
+        self.settings_open = true;
+        self.settings_saving = false;
+        self.settings_capture = None;
+        self.settings_new_accelerator.clear();
+        self.settings_default_accelerator.clear();
+        self.settings_bindings.clear();
+        self.settings_new_class_input
+            .update(cx, |input, cx| input.set_text("", cx));
+        window.focus(&self.focus_handle, cx);
+        self.request_settings_load(cx);
+    }
+
+    fn on_retry_settings_click(
+        &mut self,
+        _: &ClickEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_open || self.settings_loading || self.settings_saving {
+            return;
+        }
+        self.request_settings_load(cx);
+    }
+
+    fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_open {
+            return;
+        }
+        self.settings_open = false;
+        self.settings_request_seq = self.settings_request_seq.wrapping_add(1);
+        self.settings_load_request = None;
+        self.settings_save_request = None;
+        self.settings_loading = false;
+        self.settings_loaded = false;
+        self.settings_saving = false;
+        self.settings_error = None;
+        self.settings_capture = None;
+        self.settings_new_accelerator.clear();
+        window.focus(&self.input_focus, cx);
+        cx.notify();
+    }
+
+    fn on_settings_cancel_click(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_settings(window, cx);
+    }
+
+    fn on_settings_toggle_click(
+        &mut self,
+        _: &ClickEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_loaded || self.settings_saving || !self.state.ext_online {
+            return;
+        }
+        self.settings_auto_paste = !self.settings_auto_paste;
+        cx.notify();
+    }
+
+    fn begin_settings_capture(
+        &mut self,
+        target: SettingsCapture,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_loaded || self.settings_saving || !self.state.ext_online {
+            return;
+        }
+        self.settings_capture = Some(target);
+        self.settings_error = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn on_default_shortcut_click(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_settings_capture(SettingsCapture::Default, window, cx);
+    }
+
+    fn on_new_shortcut_click(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_settings_capture(SettingsCapture::New, window, cx);
+    }
+
+    fn begin_binding_capture(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.settings_bindings.len() {
+            return;
+        }
+        self.begin_settings_capture(SettingsCapture::Binding(index), window, cx);
+    }
+
+    fn on_shortcut_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self.settings_capture else {
+            return;
+        };
+        if !self.focus_handle.is_focused(window) {
+            // Focus moved into another field (e.g. the WM_CLASS input):
+            // leave capture mode and let the event edit that field.
+            self.settings_capture = None;
+            cx.notify();
+            return;
+        }
+        cx.stop_propagation();
+        match shortcut_from_key(&event.keystroke.key, event.keystroke.modifiers) {
+            ShortcutCapture::Pending => {}
+            ShortcutCapture::Cancel => {
+                self.settings_capture = None;
+                self.settings_error = None;
+                cx.notify();
+            }
+            ShortcutCapture::Captured(accelerator) => {
+                match target {
+                    SettingsCapture::Default => {
+                        self.settings_default_accelerator = accelerator;
+                    }
+                    SettingsCapture::Binding(index) => {
+                        if let Some(binding) = self.settings_bindings.get_mut(index) {
+                            binding.accelerator = accelerator;
+                        }
+                    }
+                    SettingsCapture::New => {
+                        self.settings_new_accelerator = accelerator;
+                    }
+                }
+                self.settings_capture = None;
+                self.settings_error = None;
+                cx.notify();
+            }
+            ShortcutCapture::Message(message) => {
+                self.settings_error = Some(message.to_owned());
+                cx.notify();
+            }
+        }
+    }
+
+    fn remove_settings_binding(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.settings_bindings.len() {
+            return;
+        }
+        self.settings_bindings.remove(index);
+        self.settings_capture = None;
+        self.settings_error = None;
+        cx.notify();
+    }
+
+    fn on_add_binding_click(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_open || !self.settings_loaded || self.settings_saving {
+            return;
+        }
+        let wm_class = self
+            .settings_new_class_input
+            .read(cx)
+            .content()
+            .trim()
+            .to_owned();
+        if wm_class.is_empty() {
+            self.settings_error = Some("请输入应用 WM_CLASS".to_owned());
+            cx.notify();
+            return;
+        }
+        if wm_class.len() > 128
+            || wm_class.chars().any(|ch| {
+                let code = ch as u32;
+                code < 0x20 || code == 0x7f || ch == ';' || ch == '|'
+            })
+        {
+            self.settings_error = Some("WM_CLASS 格式无效".to_owned());
+            cx.notify();
+            return;
+        }
+        if self.settings_new_accelerator.is_empty() {
+            self.settings_error = Some("请先录制快捷键".to_owned());
+            cx.notify();
+            return;
+        }
+        if self
+            .settings_bindings
+            .iter()
+            .any(|binding| binding.wm_class.eq_ignore_ascii_case(&wm_class))
+        {
+            self.settings_error = Some("该应用已存在".to_owned());
+            cx.notify();
+            return;
+        }
+        self.settings_bindings.push(SettingsBinding {
+            wm_class,
+            accelerator: std::mem::take(&mut self.settings_new_accelerator),
+        });
+        self.settings_new_class_input
+            .update(cx, |input, cx| input.set_text("", cx));
+        self.settings_capture = None;
+        self.settings_error = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn on_settings_save_click(
+        &mut self,
+        _: &ClickEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_open
+            || !self.settings_loaded
+            || self.settings_saving
+            || !self.state.ext_online
+        {
+            return;
+        }
+        if self.settings_capture.is_some() {
+            self.settings_error = Some("请先完成或取消快捷键录制".to_owned());
+            cx.notify();
+            return;
+        }
+        let config = AutoPasteConfig {
+            auto_paste: self.settings_auto_paste,
+            default_paste_keybinding: self.settings_default_accelerator.trim().to_owned(),
+            paste_keybindings: serialize_settings_bindings(&self.settings_bindings),
+        };
+        self.settings_saving = true;
+        self.settings_error = None;
+        self.settings_request_seq = self.settings_request_seq.wrapping_add(1);
+        let request_id = self.settings_request_seq;
+        self.settings_save_request = None;
+        if self.extension.save_auto_paste_config(request_id, config) {
+            self.settings_save_request = Some(request_id);
+        } else {
+            self.settings_saving = false;
+            self.settings_error = Some(ConfigError::WriteFailed.reason().to_owned());
+        }
+        cx.notify();
+    }
+
+    pub fn on_config_loaded(
+        &mut self,
+        request_id: u64,
+        result: Result<AutoPasteConfig, ConfigError>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_open
+            || !self.settings_loading
+            || self.settings_load_request != Some(request_id)
+        {
+            return;
+        }
+        self.settings_load_request = None;
+        self.settings_loading = false;
+        match result {
+            Ok(config) => {
+                self.settings_auto_paste = config.auto_paste;
+                self.settings_default_accelerator =
+                    config.default_paste_keybinding.trim().to_owned();
+                self.settings_bindings = parse_settings_bindings(&config.paste_keybindings);
+                self.settings_new_accelerator.clear();
+                self.settings_new_class_input
+                    .update(cx, |input, cx| input.set_text("", cx));
+                self.settings_capture = None;
+                self.settings_loaded = true;
+                self.settings_error = None;
+            }
+            Err(error) => {
+                self.settings_loaded = false;
+                self.settings_capture = None;
+                self.settings_error = Some(error.reason().to_owned());
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn on_config_saved(
+        &mut self,
+        request_id: u64,
+        result: Result<(), ConfigError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_open
+            || !self.settings_saving
+            || self.settings_save_request != Some(request_id)
+        {
+            return;
+        }
+        self.settings_save_request = None;
+        self.settings_saving = false;
+        match result {
+            Ok(()) => {
+                self.settings_open = false;
+                self.settings_request_seq = self.settings_request_seq.wrapping_add(1);
+                self.settings_loaded = false;
+                self.settings_error = None;
+                self.settings_capture = None;
+                self.settings_new_accelerator.clear();
+                self.state
+                    .set_toast(ToastKind::Success, "配置已保存", Instant::now());
+                self.schedule_toast_expiry(cx);
+                window.focus(&self.input_focus, cx);
+            }
+            Err(error) => {
+                self.settings_error = Some(error.reason().to_owned());
+            }
+        }
         cx.notify();
     }
 
@@ -622,6 +1150,9 @@ impl PanelView {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
+        if self.settings_open {
+            return;
+        }
         if modifiers.shift {
             if self.state.shift_click_multi(filtered_index) {
                 cx.notify();
@@ -652,6 +1183,9 @@ impl PanelView {
     }
 
     fn toggle_pin_at(&mut self, target_id: i64, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         let Some((id, pinned)) = self.state.toggle_pin_target(target_id) else {
             return;
         };
@@ -668,6 +1202,9 @@ impl PanelView {
     }
 
     fn delete_item_at(&mut self, target_id: i64, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         let Some(id) = self.state.delete_item(target_id) else {
             return;
         };
@@ -746,6 +1283,9 @@ impl PanelView {
     }
 
     fn on_close_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         self.close_panel(window, cx);
     }
 
@@ -756,11 +1296,14 @@ impl PanelView {
         cx: &mut Context<Self>,
         kind: KindFilter,
     ) {
+        if self.settings_open {
+            return;
+        }
         self.set_kind_and_focus(kind, window, cx);
     }
 
     fn on_clear_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.has_pending_reload() {
+        if self.settings_open || self.state.has_pending_reload() {
             return;
         }
         let now = Instant::now();
@@ -788,36 +1331,54 @@ impl PanelView {
     }
 
     fn move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         self.state.move_up();
         self.scroll_selected_into_view();
         cx.notify();
     }
 
     fn move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         self.state.move_down();
         self.scroll_selected_into_view();
         cx.notify();
     }
 
     fn move_home(&mut self, _: &input::Home, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         self.state.home();
         self.scroll_selected_into_view();
         cx.notify();
     }
 
     fn move_end(&mut self, _: &input::End, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         self.state.end();
         self.scroll_selected_into_view();
         cx.notify();
     }
 
     fn page_up(&mut self, _: &MovePageUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         self.state.page_up();
         self.scroll_selected_into_view();
         cx.notify();
     }
 
     fn page_down(&mut self, _: &MovePageDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         self.state.page_down();
         self.scroll_selected_into_view();
         cx.notify();
@@ -829,6 +1390,9 @@ impl PanelView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.settings_open {
+            return;
+        }
         if let Some(id) = self.state.selected_id() {
             self.start_write_back(id, cx);
         }
@@ -840,6 +1404,9 @@ impl PanelView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.settings_open {
+            return;
+        }
         if self.state.multi_count() > 0 {
             self.delete_multi_selected(cx);
         } else if let Some(id) = self.state.selected_id() {
@@ -848,6 +1415,9 @@ impl PanelView {
     }
 
     fn toggle_pin_selected(&mut self, _: &TogglePin, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         if let Some(id) = self.state.selected_id() {
             self.toggle_pin_at(id, cx);
         }
@@ -855,6 +1425,16 @@ impl PanelView {
 
     fn close_action(&mut self, _: &ClosePanel, window: &mut Window, cx: &mut Context<Self>) {
         self.pending_quick_select = None;
+        if self.settings_capture.is_some() {
+            self.settings_capture = None;
+            self.settings_error = None;
+            cx.notify();
+            return;
+        }
+        if self.settings_open {
+            self.close_settings(window, cx);
+            return;
+        }
         if self.state.clear_multi_selection() {
             cx.notify();
         } else {
@@ -863,6 +1443,9 @@ impl PanelView {
     }
 
     fn quick_select(&mut self, digit: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            return;
+        }
         if let Some(id) = self.state.quick_select(digit) {
             if window.modifiers().modified() {
                 // Wait until the physical modifier (usually Alt for quick
@@ -1897,6 +2480,27 @@ impl Render for PanelView {
                 )
             });
 
+        let settings_button = div()
+            .id("open-settings")
+            .debug_selector(|| "open-settings".to_owned())
+            .h(px(20.))
+            .px(px(6.))
+            .rounded(px(4.))
+            .flex()
+            .items_center()
+            .text_size(px(11.))
+            .text_color(if self.settings_open {
+                rgb(C_ACCENT)
+            } else {
+                rgb(C_DIM)
+            })
+            .cursor(CursorStyle::PointingHand)
+            .hover(|style| style.bg(rgba(0xffffff12)).text_color(rgb(C_FG)))
+            .on_click(cx.listener(Self::on_open_settings_click))
+            .child(div().text_color(rgb(C_FAINT)).child("["))
+            .child(div().mx(px(3.)).child("配置"))
+            .child(div().text_color(rgb(C_FAINT)).child("]"));
+
         let close_button = div()
             .id("close-panel")
             .debug_selector(|| "close-panel".to_owned())
@@ -1936,6 +2540,7 @@ impl Render for PanelView {
             .child(div().text_color(rgb(C_FAINT)).child("~/history"))
             .child(div().flex_1())
             .child(clear_button)
+            .child(settings_button)
             .child(close_button);
 
         let search_row = div()
@@ -2067,9 +2672,409 @@ impl Render for PanelView {
             .child(hint_pair("a1-9", "快选"))
             .child(hint_pair("esc", esc_label));
 
+        let settings_overlay = self.settings_open.then(|| {
+            let cancel_button = div()
+                .id("cancel-settings")
+                .debug_selector(|| "cancel-settings".to_owned())
+                .h(px(24.))
+                .px(px(8.))
+                .rounded(px(4.))
+                .flex()
+                .items_center()
+                .text_size(px(11.))
+                .text_color(rgb(C_DIM))
+                .cursor(CursorStyle::PointingHand)
+                .hover(|style| style.bg(rgba(0xffffff12)).text_color(rgb(C_FG)))
+                .on_click(cx.listener(Self::on_settings_cancel_click))
+                .child("[取消]");
+            let retry_button = div()
+                .id("retry-settings")
+                .debug_selector(|| "retry-settings".to_owned())
+                .h(px(24.))
+                .px(px(8.))
+                .rounded(px(4.))
+                .flex()
+                .items_center()
+                .text_size(px(11.))
+                .text_color(rgb(C_ACCENT))
+                .cursor(CursorStyle::PointingHand)
+                .hover(|style| style.bg(rgba(0xffffff12)))
+                .on_click(cx.listener(Self::on_retry_settings_click))
+                .child("[重试]");
+            let mut card = div()
+                .w_full()
+                .max_w(px(420.))
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(C_OUTER_BORDER))
+                .bg(rgb(C_BG))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(11.))
+                        .text_color(rgb(C_ACCENT))
+                        .child("── 自动粘贴配置 ──"),
+                );
+            if !self.state.ext_online {
+                card = card
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-offline".to_owned())
+                            .text_size(px(11.))
+                            .text_color(rgb(C_DANGER))
+                            .child("扩展未连接，无法读取或修改配置"),
+                    )
+                    .child(div().flex().justify_end().gap(px(6.)).child(cancel_button));
+            } else if self.settings_loading {
+                card = card
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-loading".to_owned())
+                            .text_size(px(11.))
+                            .text_color(rgb(C_DIM))
+                            .child("读取配置中…"),
+                    )
+                    .child(div().flex().justify_end().gap(px(6.)).child(cancel_button));
+            } else if !self.settings_loaded {
+                card = card
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-error".to_owned())
+                            .text_size(px(11.))
+                            .text_color(rgb(C_DANGER))
+                            .child(
+                                self.settings_error
+                                    .clone()
+                                    .unwrap_or_else(|| "读取配置失败".to_owned()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(6.))
+                            .child(retry_button)
+                            .child(cancel_button),
+                    );
+            } else {
+                let toggle_value = if self.settings_auto_paste {
+                    "[开]"
+                } else {
+                    "[关]"
+                };
+                let toggle_row = div()
+                    .id("settings-auto-paste")
+                    .debug_selector(|| "settings-auto-paste".to_owned())
+                    .h(px(28.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .rounded(px(4.))
+                    .bg(rgb(C_BAR))
+                    .text_size(px(11.5))
+                    .cursor(CursorStyle::PointingHand)
+                    .hover(|style| style.bg(rgba(0xffffff12)))
+                    .on_click(cx.listener(Self::on_settings_toggle_click))
+                    .child(div().child("自动粘贴（auto-paste）"))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if self.settings_auto_paste {
+                                rgb(C_SUCCESS)
+                            } else {
+                                rgb(C_DIM)
+                            })
+                            .child(toggle_value),
+                    );
+                let field_box = |input: Entity<SearchInput>| {
+                    div()
+                        .h(px(28.))
+                        .px(px(6.))
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(C_BORDER))
+                        .bg(rgb(C_BAR))
+                        .child(input)
+                };
+                let recorder_box = || {
+                    div()
+                        .h(px(28.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(C_BORDER))
+                        .bg(rgb(C_BAR))
+                        .text_size(px(11.5))
+                };
+                let save_enabled = self.state.ext_online && !self.settings_saving;
+                let save_button = div()
+                    .id("save-settings")
+                    .debug_selector(|| "save-settings".to_owned())
+                    .h(px(24.))
+                    .px(px(8.))
+                    .rounded(px(4.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(if save_enabled {
+                        rgb(C_ACCENT_FG)
+                    } else {
+                        rgb(C_FAINT)
+                    })
+                    .bg(if save_enabled {
+                        rgb(C_ACCENT)
+                    } else {
+                        rgb(C_BAR)
+                    })
+                    .cursor(if save_enabled {
+                        CursorStyle::PointingHand
+                    } else {
+                        CursorStyle::default()
+                    })
+                    .on_click(cx.listener(Self::on_settings_save_click))
+                    .child(if self.settings_saving {
+                        "保存中…"
+                    } else {
+                        "保存"
+                    });
+                let default_capturing = self.settings_capture == Some(SettingsCapture::Default);
+                let default_label = if default_capturing {
+                    "按下快捷键…（Esc 取消）".to_owned()
+                } else if self.settings_default_accelerator.is_empty() {
+                    "未设置".to_owned()
+                } else {
+                    friendly_accelerator(&self.settings_default_accelerator)
+                };
+                let default_recorder = recorder_box()
+                    .id("settings-default-recorder")
+                    .debug_selector(|| "settings-default-recorder".to_owned())
+                    .cursor(CursorStyle::PointingHand)
+                    .hover(|style| style.bg(rgba(0xffffff12)))
+                    .text_color(if default_capturing {
+                        rgb(C_ACCENT)
+                    } else {
+                        rgb(C_FG)
+                    })
+                    .on_click(cx.listener(Self::on_default_shortcut_click))
+                    .child(default_label);
+
+                let mut bindings_list = div().flex().flex_col().gap(px(4.));
+                if self.settings_bindings.is_empty() {
+                    bindings_list = bindings_list.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgb(C_FAINT))
+                            .child("暂无按应用规则（未匹配时使用默认快捷键）"),
+                    );
+                }
+                for (index, binding) in self.settings_bindings.iter().enumerate() {
+                    let capturing_this =
+                        self.settings_capture == Some(SettingsCapture::Binding(index));
+                    let shortcut_label = if capturing_this {
+                        "按下快捷键…".to_owned()
+                    } else if binding.accelerator.is_empty() {
+                        "未设置".to_owned()
+                    } else {
+                        friendly_accelerator(&binding.accelerator)
+                    };
+                    let weak_shortcut = cx.entity().downgrade();
+                    let shortcut_button = div()
+                        .id(("binding-shortcut", index as u64))
+                        .debug_selector(move || format!("binding-shortcut-{index}"))
+                        .h(px(24.))
+                        .px(px(7.))
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(C_BORDER))
+                        .bg(rgb(C_BAR))
+                        .text_size(px(11.))
+                        .text_color(if capturing_this {
+                            rgb(C_ACCENT)
+                        } else {
+                            rgb(C_FG)
+                        })
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(|style| style.bg(rgba(0xffffff12)))
+                        .on_click(move |_event, window, cx| {
+                            if let Some(entity) = weak_shortcut.upgrade() {
+                                entity.update(cx, |view, cx| {
+                                    view.begin_binding_capture(index, window, cx);
+                                });
+                            }
+                        })
+                        .child(shortcut_label);
+                    let weak_delete = cx.entity().downgrade();
+                    let delete_button = div()
+                        .id(("binding-delete", index as u64))
+                        .debug_selector(move || format!("binding-delete-{index}"))
+                        .h(px(24.))
+                        .w(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .text_size(px(12.))
+                        .text_color(rgb(C_DANGER))
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(|style| style.bg(rgba(0xff7a8529)))
+                        .on_click(move |_event, _window, cx| {
+                            if let Some(entity) = weak_delete.upgrade() {
+                                entity.update(cx, |view, cx| {
+                                    view.remove_settings_binding(index, cx);
+                                });
+                            }
+                        })
+                        .child("×");
+                    bindings_list = bindings_list.child(
+                        div()
+                            .debug_selector(move || format!("settings-binding-{index}"))
+                            .h(px(26.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .child(binding.wm_class.clone()),
+                            )
+                            .child(shortcut_button)
+                            .child(delete_button),
+                    );
+                }
+
+                let new_capturing = self.settings_capture == Some(SettingsCapture::New);
+                let new_shortcut_label = if new_capturing {
+                    "按下快捷键…（Esc 取消）".to_owned()
+                } else if self.settings_new_accelerator.is_empty() {
+                    "录制快捷键".to_owned()
+                } else {
+                    friendly_accelerator(&self.settings_new_accelerator)
+                };
+                let new_shortcut_button = recorder_box()
+                    .id("settings-new-shortcut")
+                    .debug_selector(|| "settings-new-shortcut".to_owned())
+                    .cursor(CursorStyle::PointingHand)
+                    .hover(|style| style.bg(rgba(0xffffff12)))
+                    .text_color(if new_capturing {
+                        rgb(C_ACCENT)
+                    } else if self.settings_new_accelerator.is_empty() {
+                        rgb(C_DIM)
+                    } else {
+                        rgb(C_FG)
+                    })
+                    .on_click(cx.listener(Self::on_new_shortcut_click))
+                    .child(new_shortcut_label);
+                let add_binding_button = div()
+                    .id("settings-add-binding")
+                    .debug_selector(|| "settings-add-binding".to_owned())
+                    .h(px(28.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(C_BORDER))
+                    .bg(rgb(C_BAR))
+                    .text_size(px(11.))
+                    .text_color(rgb(C_ACCENT))
+                    .cursor(CursorStyle::PointingHand)
+                    .hover(|style| style.bg(rgba(0xffffff12)))
+                    .on_click(cx.listener(Self::on_add_binding_click))
+                    .child("添加");
+                let add_row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(field_box(self.settings_new_class_input.clone())),
+                    )
+                    .child(new_shortcut_button)
+                    .child(add_binding_button);
+
+                let mut form =
+                    card.child(toggle_row)
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgb(C_DIM))
+                                .child("默认快捷键（点击后直接按下组合键）"),
+                        )
+                        .child(default_recorder)
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgb(C_DIM))
+                                .child("按应用快捷键（WM_CLASS 匹配不区分大小写）"),
+                        )
+                        .child(bindings_list)
+                        .child(add_row)
+                        .child(div().text_size(px(10.)).text_color(rgb(C_FAINT)).child(
+                            "录制支持 Ctrl/Shift/Alt/Super + 字母/数字/Insert；Esc 取消录制",
+                        ));
+                if let Some(error) = self.settings_error.as_ref() {
+                    form = form.child(
+                        div()
+                            .debug_selector(|| "settings-error".to_owned())
+                            .text_size(px(11.))
+                            .text_color(rgb(C_DANGER))
+                            .child(error.clone()),
+                    );
+                }
+                card = form.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(6.))
+                        .child(save_button)
+                        .child(cancel_button),
+                );
+            }
+            let backdrop_selector = "settings-overlay";
+            div()
+                .id(backdrop_selector)
+                .debug_selector(|| backdrop_selector.to_owned())
+                .absolute()
+                .top(px(0.))
+                .left(px(0.))
+                .w_full()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x0f1115f2))
+                .occlude()
+                .child(card)
+        });
+
         let root = div()
             .key_context("Panel")
             .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::on_shortcut_key_down))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_action(cx.listener(Self::move_up))
             .on_action(cx.listener(Self::move_down))
@@ -2091,6 +3096,7 @@ impl Render for PanelView {
             .on_action(cx.listener(Self::quick_select_8))
             .on_action(cx.listener(Self::quick_select_9))
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .rounded(px(10.))
@@ -2142,7 +3148,8 @@ impl Render for PanelView {
                             .child(status_text),
                     )
                     .child(hints),
-            );
+            )
+            .when_some(settings_overlay, |this, overlay| this.child(overlay));
 
         tracing::debug!(
             event = "ui_render",
@@ -2166,7 +3173,9 @@ mod tests {
 
     use crate::spool::Spool;
     use crate::ui::images::{ImageKind, ImageLoader};
-    use crate::ui::runtime::{ExtensionWorker, install_key_bindings};
+    use crate::ui::runtime::{
+        ExtensionTask, ExtensionWorker, install_key_bindings, test_extension_handle,
+    };
 
     fn text_item(id: i64, text: &str, pinned: bool) -> ItemView {
         ItemView {
@@ -3093,6 +4102,457 @@ mod tests {
             view.read_with(cx, |view, _| view.state.selected_id()),
             Some(1),
             "wheel scrolling must not move the keyboard selection"
+        );
+    }
+
+    #[test]
+    fn settings_binding_helpers_parse_serialize_and_format_shortcuts() {
+        let parsed = parse_settings_bindings(&[
+            " kitty | <Shift><Control>v ".to_owned(),
+            "xterm|<Shift><Insert>".to_owned(),
+            "  ".to_owned(),
+        ]);
+        assert_eq!(
+            parsed,
+            vec![
+                SettingsBinding {
+                    wm_class: "kitty".to_owned(),
+                    accelerator: "<Shift><Control>v".to_owned(),
+                },
+                SettingsBinding {
+                    wm_class: "xterm".to_owned(),
+                    accelerator: "<Shift><Insert>".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(
+            serialize_settings_bindings(&parsed),
+            vec!["kitty|<Shift><Control>v", "xterm|<Shift><Insert>"]
+        );
+        assert_eq!(friendly_accelerator("<Control>v"), "Ctrl+V");
+        assert_eq!(friendly_accelerator("<Shift><Control>v"), "Shift+Ctrl+V");
+        assert_eq!(friendly_accelerator("<Shift><Insert>"), "Shift+Insert");
+        assert_eq!(friendly_accelerator("<Super><Alt>1"), "Super+Alt+1");
+        assert_eq!(friendly_accelerator("not-a-key"), "not-a-key");
+        assert_eq!(friendly_accelerator(""), "");
+    }
+
+    #[test]
+    fn shortcut_from_key_maps_supported_combos_and_rejects_invalid() {
+        assert_eq!(
+            shortcut_from_key("v", Modifiers::control()),
+            ShortcutCapture::Captured("<Control>v".to_owned())
+        );
+        assert_eq!(
+            shortcut_from_key(
+                "V",
+                Modifiers {
+                    shift: true,
+                    control: true,
+                    ..Default::default()
+                }
+            ),
+            ShortcutCapture::Captured("<Shift><Control>v".to_owned())
+        );
+        assert_eq!(
+            shortcut_from_key("Insert", Modifiers::shift()),
+            ShortcutCapture::Captured("<Shift><Insert>".to_owned())
+        );
+        assert_eq!(
+            shortcut_from_key("Escape", Modifiers::default()),
+            ShortcutCapture::Cancel
+        );
+        assert_eq!(
+            shortcut_from_key("control", Modifiers::control()),
+            ShortcutCapture::Pending
+        );
+        assert!(matches!(
+            shortcut_from_key("a", Modifiers::default()),
+            ShortcutCapture::Message(_)
+        ));
+        assert!(matches!(
+            shortcut_from_key("f5", Modifiers::control()),
+            ShortcutCapture::Message(_)
+        ));
+    }
+
+    #[gpui::test]
+    fn panel_settings_loads_toggles_and_saves_config(cx: &mut TestAppContext) {
+        let (_harness, mut deps) = Harness::new(true);
+        let (handle, ext_rx) = test_extension_handle();
+        deps.extension = handle;
+        let (view, cx) = open_panel(cx, deps);
+        draw(cx);
+
+        click_center(cx, "open-settings");
+        draw(cx);
+        assert!(cx.debug_bounds("settings-overlay").is_some());
+        assert!(cx.debug_bounds("settings-loading").is_some());
+        let load_request = match ext_rx.try_recv().expect("load config task") {
+            ExtensionTask::LoadAutoPasteConfig { request_id } => request_id,
+            _ => panic!("expected LoadAutoPasteConfig"),
+        };
+
+        view.update(cx, |view, cx| {
+            view.on_config_loaded(
+                load_request,
+                Ok(AutoPasteConfig {
+                    auto_paste: true,
+                    default_paste_keybinding: "<Control>v".to_owned(),
+                    paste_keybindings: vec!["kitty|<Shift><Control>v".to_owned()],
+                }),
+                cx,
+            );
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("settings-auto-paste").is_some());
+        view.update(cx, |view, _| {
+            assert_eq!(view.settings_default_accelerator, "<Control>v");
+            assert_eq!(
+                view.settings_bindings,
+                vec![SettingsBinding {
+                    wm_class: "kitty".to_owned(),
+                    accelerator: "<Shift><Control>v".to_owned(),
+                }]
+            );
+            assert!(view.settings_auto_paste);
+        });
+
+        click_center(cx, "settings-auto-paste");
+        view.update(cx, |view, _| assert!(!view.settings_auto_paste));
+        click_center(cx, "settings-default-recorder");
+        draw(cx);
+        cx.simulate_keystrokes("shift-ctrl-v");
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.settings_default_accelerator, "<Shift><Control>v");
+            assert_eq!(view.settings_capture, None);
+        });
+
+        click_center(cx, "settings-new-shortcut");
+        draw(cx);
+        cx.simulate_keystrokes("shift-insert");
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.settings_new_accelerator, "<Shift><Insert>");
+            assert_eq!(view.settings_capture, None);
+        });
+        view.update(cx, |view, cx| {
+            view.settings_new_class_input
+                .update(cx, |input, cx| input.set_text("xterm", cx));
+        });
+        click_center(cx, "settings-add-binding");
+        draw(cx);
+        view.update(cx, |view, _| {
+            assert_eq!(view.settings_bindings.len(), 2);
+            assert_eq!(view.settings_bindings[1].wm_class, "xterm");
+            assert_eq!(view.settings_bindings[1].accelerator, "<Shift><Insert>");
+        });
+        click_center(cx, "save-settings");
+        let save_request = match ext_rx.try_recv().expect("save config task") {
+            ExtensionTask::SaveAutoPasteConfig { request_id, config } => {
+                assert!(!config.auto_paste);
+                assert_eq!(config.default_paste_keybinding, "<Shift><Control>v");
+                assert_eq!(
+                    config.paste_keybindings,
+                    vec!["kitty|<Shift><Control>v", "xterm|<Shift><Insert>"]
+                );
+                request_id
+            }
+            _ => panic!("expected SaveAutoPasteConfig"),
+        };
+        assert!(view.read_with(cx, |view, _| view.settings_saving));
+
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.on_config_saved(save_request, Ok(()), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        draw(cx);
+        assert!(!view.read_with(cx, |view, _| view.settings_open));
+        assert!(cx.debug_bounds("settings-overlay").is_none());
+        assert_eq!(toast_text(cx, &view).as_deref(), Some("配置已保存"));
+    }
+
+    #[gpui::test]
+    fn panel_settings_offline_disables_and_escape_closes_only_overlay(cx: &mut TestAppContext) {
+        let (harness, mut deps) = Harness::new(false);
+        let (handle, ext_rx) = test_extension_handle();
+        deps.extension = handle;
+        let (view, cx) = open_panel(cx, deps);
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(vec![text_item(7, "hello", false)], cx);
+        });
+        draw(cx);
+
+        click_center(cx, "open-settings");
+        draw(cx);
+        assert!(cx.debug_bounds("settings-offline").is_some());
+        assert!(
+            ext_rx.try_recv().is_err(),
+            "offline must not query extension"
+        );
+        assert!(cx.debug_bounds("save-settings").is_none());
+
+        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("delete");
+        assert!(
+            harness.core_rx.try_recv().is_err(),
+            "list shortcuts must be suppressed while settings are open"
+        );
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.settings_open));
+        assert_eq!(cx.windows().len(), 1, "first escape closes only overlay");
+
+        draw(cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty(), "second escape closes panel");
+    }
+
+    #[gpui::test]
+    fn panel_settings_load_error_retries_and_save_error_keeps_draft(cx: &mut TestAppContext) {
+        let (_harness, mut deps) = Harness::new(true);
+        let (handle, ext_rx) = test_extension_handle();
+        deps.extension = handle;
+        let (view, cx) = open_panel(cx, deps);
+        draw(cx);
+
+        click_center(cx, "open-settings");
+        let _load_request = match ext_rx.try_recv() {
+            Ok(ExtensionTask::LoadAutoPasteConfig { request_id }) => request_id,
+            _ => panic!("expected LoadAutoPasteConfig"),
+        };
+        view.update(cx, |view, cx| {
+            view.on_config_loaded(_load_request, Err(ConfigError::Offline), cx);
+        });
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("settings-error").is_some());
+        assert!(!view.read_with(cx, |view, _| view.settings_loaded));
+
+        click_center(cx, "retry-settings");
+        let retry_request = match ext_rx.try_recv() {
+            Ok(ExtensionTask::LoadAutoPasteConfig { request_id }) => request_id,
+            _ => panic!("expected LoadAutoPasteConfig"),
+        };
+        view.update(cx, |view, cx| {
+            view.on_config_loaded(
+                retry_request,
+                Ok(AutoPasteConfig {
+                    auto_paste: true,
+                    default_paste_keybinding: "<Control>v".to_owned(),
+                    paste_keybindings: Vec::new(),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        draw(cx);
+        click_center(cx, "settings-auto-paste");
+        click_center(cx, "save-settings");
+        let save_request = match ext_rx.try_recv() {
+            Ok(ExtensionTask::SaveAutoPasteConfig { request_id, .. }) => request_id,
+            _ => panic!("expected SaveAutoPasteConfig"),
+        };
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.on_config_saved(save_request, Err(ConfigError::InvalidShortcut), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        draw(cx);
+        assert!(view.read_with(cx, |view, _| view.settings_open));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.settings_error.clone()),
+            Some("快捷键格式无效".to_owned())
+        );
+        assert!(!view.read_with(cx, |view, _| view.settings_auto_paste));
+        assert!(cx.debug_bounds("settings-error").is_some());
+    }
+
+    #[gpui::test]
+    fn panel_settings_shortcut_capture_rejects_invalid_and_esc_cancels(cx: &mut TestAppContext) {
+        let (_harness, mut deps) = Harness::new(true);
+        let (handle, ext_rx) = test_extension_handle();
+        deps.extension = handle;
+        let (view, cx) = open_panel(cx, deps);
+        draw(cx);
+        click_center(cx, "open-settings");
+        let load_request = match ext_rx.try_recv() {
+            Ok(ExtensionTask::LoadAutoPasteConfig { request_id }) => request_id,
+            _ => panic!("expected LoadAutoPasteConfig"),
+        };
+        view.update(cx, |view, cx| {
+            view.on_config_loaded(
+                load_request,
+                Ok(AutoPasteConfig {
+                    auto_paste: true,
+                    default_paste_keybinding: "<Control>v".to_owned(),
+                    paste_keybindings: vec!["kitty|<Shift><Control>v".to_owned()],
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        draw(cx);
+
+        // Bare key is rejected and capture stays active.
+        click_center(cx, "settings-default-recorder");
+        draw(cx);
+        cx.simulate_keystrokes("a");
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.settings_capture, Some(SettingsCapture::Default));
+            assert!(
+                view.settings_error
+                    .as_deref()
+                    .is_some_and(|message| message.contains("需包含修饰键"))
+            );
+            assert_eq!(view.settings_default_accelerator, "<Control>v");
+        });
+        draw(cx);
+        cx.simulate_keystrokes("ctrl-f5");
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.settings_capture, Some(SettingsCapture::Default));
+            assert!(
+                view.settings_error
+                    .as_deref()
+                    .is_some_and(|message| message.contains("仅支持字母"))
+            );
+        });
+
+        // First Escape cancels capture only; overlay stays open.
+        draw(cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.settings_capture, None);
+            assert!(view.settings_open);
+            assert!(view.settings_error.is_none());
+        });
+
+        // Recording updates an existing binding and deleting removes it.
+        click_center(cx, "binding-shortcut-0");
+        draw(cx);
+        cx.simulate_keystrokes("ctrl-v");
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.settings_bindings[0].accelerator, "<Control>v");
+        });
+        draw(cx);
+        click_center(cx, "binding-delete-0");
+        view.update(cx, |view, _| assert!(view.settings_bindings.is_empty()));
+    }
+
+    #[gpui::test]
+    fn panel_settings_overlay_blocks_click_through_and_ignores_stale_results(
+        cx: &mut TestAppContext,
+    ) {
+        let (harness, mut deps) = Harness::new(true);
+        let (handle, ext_rx) = test_extension_handle();
+        deps.extension = handle;
+        let (view, cx) = open_panel(cx, deps);
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(vec![text_item(7, "hello", false)], cx);
+        });
+        draw(cx);
+        draw(cx);
+        let delete_bounds = cx.debug_bounds("delete-7").expect("delete button bounds");
+        let close_bounds = cx.debug_bounds("close-panel").expect("close button bounds");
+
+        click_center(cx, "open-settings");
+        let first_load = match ext_rx.try_recv() {
+            Ok(ExtensionTask::LoadAutoPasteConfig { request_id }) => request_id,
+            _ => panic!("expected LoadAutoPasteConfig"),
+        };
+        draw(cx);
+        cx.simulate_click(delete_bounds.center(), Modifiers::default());
+        cx.simulate_click(close_bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            harness.core_rx.try_recv().is_err(),
+            "overlay must block clicks reaching underlying delete/close controls"
+        );
+        assert!(view.read_with(cx, |view, _| view.settings_open));
+        assert_eq!(cx.windows().len(), 1);
+
+        // Close and reopen: the previous load request result must be ignored.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        click_center(cx, "open-settings");
+        let second_load = match ext_rx.try_recv() {
+            Ok(ExtensionTask::LoadAutoPasteConfig { request_id }) => request_id,
+            _ => panic!("expected LoadAutoPasteConfig"),
+        };
+        assert_ne!(first_load, second_load);
+        view.update(cx, |view, cx| {
+            view.on_config_loaded(
+                first_load,
+                Ok(AutoPasteConfig {
+                    auto_paste: false,
+                    default_paste_keybinding: "<Shift><Insert>".to_owned(),
+                    paste_keybindings: Vec::new(),
+                }),
+                cx,
+            );
+        });
+        assert!(
+            view.read_with(cx, |view, _| view.settings_loading),
+            "stale load result must be ignored"
+        );
+        view.update(cx, |view, cx| {
+            view.on_config_loaded(
+                second_load,
+                Ok(AutoPasteConfig {
+                    auto_paste: true,
+                    default_paste_keybinding: "<Control>v".to_owned(),
+                    paste_keybindings: Vec::new(),
+                }),
+                cx,
+            );
+        });
+        assert!(view.read_with(cx, |view, _| view.settings_loaded));
+
+        // A stale save result from a closed overlay must not close or mutate the next session.
+        draw(cx);
+        click_center(cx, "save-settings");
+        let old_save = match ext_rx.try_recv() {
+            Ok(ExtensionTask::SaveAutoPasteConfig { request_id, .. }) => request_id,
+            _ => panic!("expected SaveAutoPasteConfig"),
+        };
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        click_center(cx, "open-settings");
+        let new_load = match ext_rx.try_recv() {
+            Ok(ExtensionTask::LoadAutoPasteConfig { request_id }) => request_id,
+            _ => panic!("expected LoadAutoPasteConfig"),
+        };
+        draw(cx);
+        view.update(cx, |view, cx| {
+            view.on_config_loaded(
+                new_load,
+                Ok(AutoPasteConfig {
+                    auto_paste: true,
+                    default_paste_keybinding: "<Control>v".to_owned(),
+                    paste_keybindings: Vec::new(),
+                }),
+                cx,
+            );
+        });
+        draw(cx);
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.on_config_saved(old_save, Ok(()), window, cx);
+            });
+        });
+        assert!(
+            view.read_with(cx, |view, _| view.settings_open),
+            "stale save result must not close the reopened overlay"
         );
     }
 }

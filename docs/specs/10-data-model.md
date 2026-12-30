@@ -103,10 +103,11 @@ pub struct WriteGuardEntry {
 - 任何一方的过期记录在下次操作时清掉；队列上限 16。
 - 自动粘贴（[31-auto-paste.md](31-auto-paste.md)）在扩展 `SetClipboard` 成功后、仍使用同一 `pending_write`/`write_id`
   的进程内链路执行：恢复并严格校验先前目标窗口焦点后注入粘贴快捷键；待粘贴期间首个匹配本次 `pending_write` 的
-  `owner-changed` 继续作为自写回 hint，后续外部 `owner-changed` 取消 pending。写回时序与协议不变，不新增 D-Bus
-  方法/字段，不改变剪贴板 owner，不产生额外捕获或历史重排；App 侧 `WriteGuard` 语义保持。
+  `owner-changed` 继续作为自写回 hint，后续外部 `owner-changed` 取消 pending。写回时序与协议不变，不改变剪贴板 owner，
+  不产生额外捕获或历史重排；App 侧 `WriteGuard` 语义保持。配置 GUI 通过协议 v2 的配置方法读写 schema（§6.2），
+  不改变写回语义。
 
-## 6. 扩展↔App D-Bus 协议（version 1）
+## 6. 扩展↔App D-Bus 协议（version 2）
 
 所有方法均为同步返回（大负载通过 spool 文件交接，见 `12-gnome-integration.md`；D-Bus 调用本身有超时）。
 D-Bus 签名使用 `s`(string), `t`(uint64), `b`(boolean), `u`(uint32)。
@@ -129,10 +130,12 @@ spool 文件无论成功失败都在处理结束后删除。
 | ---- | ---- | ------ | ---- |
 | `SetClipboard` | `(mime: s, size: t, spool_path: s, write_id: t) -> (b)` | App | 异步读取 spool 文件并调用 `St.Clipboard.set_content`；成功返回 true |
 | `ActivatePanel` | `(app_id: s, center_on_focus_monitor: b) -> (b)` | App | 按 `wm_class == app_id` 找 `Meta.Window`，调用 `activate(timestamp)`；需要时 `move_frame` 居中到焦点显示器 |
-| `GetInfo` | `() -> (s)` | App | 返回 JSON 字符串：`{"protocol":1,"uuid":"clip-kit@local","shell":"51.2"}`；App 用于握手/排障 |
+| `GetInfo` | `() -> (s)` | App | 返回 JSON 字符串：`{"protocol":2,"uuid":"clip-kit@local","shell":"51.2"}`；App 用于握手/排障 |
+| `GetAutoPasteConfig` | `() -> (s)` | App | 返回 JSON `{"ok":true,"config":{"auto_paste":b,"default_paste_keybinding":s,"paste_keybindings":[s]}}`；读取失败 `{"ok":false,"error":"settings_read_failed"}` |
+| `SetAutoPasteConfig` | `(auto_paste: b, default_paste_keybinding: s, paste_keybindings: as) -> (s)` | App | 校验后写入 schema 三键并返回 `{"ok":true,"error":""}`；错误枚举 `invalid_shortcut` / `invalid_bindings` / `settings_write_failed`（失败不修改 schema） |
 
 - 双方均以 bus name 是否存在判断对端在线；App 监听 `NameOwnerChanged` 更新扩展在线状态。
-- 协议不兼容（`GetInfo.protocol != 1`）时 App 将扩展视为不可用并记录 warn（不含内容）。
+- 协议不兼容（`GetInfo.protocol != 2`）时 App 将扩展视为不可用并记录 warn（不含内容）；旧扩展需重新安装并注销重登。
 - 可选但推荐：App 与扩展都检查调用方 UID 与自身一致（session bus 同 UID；zbus/Gio 均支持）。
 
 ## 7. 跨引用

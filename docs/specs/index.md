@@ -8,7 +8,7 @@
 | 文件 | 类型 | 用途 |
 | ---- | ---- | ---- |
 | [00-prd.md](00-prd.md) | PRD | 问题、愿景、目标/非目标、用户、成功指标、命名约定 |
-| [10-data-model.md](10-data-model.md) | 数据模型 | Content/HistoryItem/过滤状态/WriteGuard、扩展↔app 协议 v1 |
+| [10-data-model.md](10-data-model.md) | 数据模型 | Content/HistoryItem/过滤状态/WriteGuard、扩展↔app 协议 v2 |
 | [11-runtime-core.md](11-runtime-core.md) | 组件设计 | 进程/线程模型、单实例与 CLI、SQLite schema/权限、worker、日志 |
 | [12-gnome-integration.md](12-gnome-integration.md) | 集成设计 | 薄 GNOME Shell 扩展职责、D-Bus、spool 交接、安装/自启/失败语义 |
 | [30-ui.md](30-ui.md) | UI 设计 | GPUI 窗口配置、布局、输入框/IME、键盘/鼠标、生命周期、性能预算 |
@@ -18,7 +18,7 @@
 | [90-roadmap.md](90-roadmap.md) | 路线图 | M0 范围、模块依赖、退出标准、交付验收规则；M1 draft |
 | [91-impl-plan.md](91-impl-plan.md) | 实施计划 | Phase 0–5 任务表、Spec/Module 映射、退出标准 |
 | [93-improvements-review.md](93-improvements-review.md) | 延期清单 | 阶段外问题与开放项 |
-| [99-key-decisions.md](99-key-decisions.md) | 决策记录 | D1–D15 关键决策与理由 |
+| [99-key-decisions.md](99-key-decisions.md) | 决策记录 | D1–D21 关键决策与理由 |
 | [feature-template.md](feature-template.md) | 模板 | 小功能规格模板（保留） |
 
 相关：研究证据在 [`../research/README.md`](../research/README.md)，架构决策在

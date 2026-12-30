@@ -6,8 +6,10 @@ import {
     buildKeySequence,
     keycodeFor,
     modifierCodeFor,
+    normalizeAccelerator,
     parseAccelerator,
     resolvePasteAccelerator,
+    validatePasteBindings,
 } from '../extension/clip-kit@local/autopaste.js';
 
 let failures = 0;
@@ -104,6 +106,31 @@ check('resolve skips malformed lines', resolvePasteAccelerator(['no-separator', 
 check('resolve trims whitespace', resolvePasteAccelerator([' kitty | <Shift><Insert> '], 'kitty', 'kitty', '<Control>v') === '<Shift><Insert>');
 
 check('build sequence invalid returns null', buildKeySequence('<Control>space') === null);
+
+check('normalize accelerator trims valid', normalizeAccelerator(' <Control>v ') === '<Control>v');
+check('normalize accelerator rejects invalid', normalizeAccelerator('nonsense') === null
+    && normalizeAccelerator('') === null && normalizeAccelerator(null) === null);
+
+const validBindings = validatePasteBindings([' kitty | <Shift><Control>v ', '', 'xterm|<Shift><Insert>']);
+check('validate bindings normalizes', validBindings.ok === true
+    && validBindings.bindings.length === 2
+    && validBindings.bindings[0] === 'kitty|<Shift><Control>v'
+    && validBindings.bindings[1] === 'xterm|<Shift><Insert>');
+check('validate bindings empty list', validatePasteBindings([]).ok === true
+    && validatePasteBindings([]).bindings.length === 0);
+check('validate bindings rejects missing separator', validatePasteBindings(['kitty']).ok === false
+    && validatePasteBindings(['kitty']).error === 'invalid_bindings');
+check('validate bindings rejects empty class', validatePasteBindings([' |<Control>v']).ok === false);
+check('validate bindings rejects invalid accelerator', validatePasteBindings(['kitty|nonsense']).ok === false);
+check('validate bindings rejects empty accelerator', validatePasteBindings(['kitty|']).ok === false);
+check('validate bindings rejects non-string', validatePasteBindings(['kitty|<Control>v', 42]).ok === false);
+check('validate bindings rejects non-array', validatePasteBindings(null).ok === false);
+check('validate bindings rejects semicolon/control in class',
+    validatePasteBindings(['kitty;x|<Control>v']).ok === false
+    && validatePasteBindings(['kit\nty|<Control>v']).ok === false);
+check('validate bindings rejects overlong class/accelerator',
+    validatePasteBindings([`${'a'.repeat(129)}|<Control>v`]).ok === false
+    && validatePasteBindings(['kitty|' + '<Control>'.repeat(20) + 'v']).ok === false);
 
 if (failures > 0) {
     print(`[autopaste-test] FAIL (${failures})`);

@@ -22,7 +22,12 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
-import {buildKeySequence, resolvePasteAccelerator} from './autopaste.js';
+import {
+    buildKeySequence,
+    normalizeAccelerator,
+    resolvePasteAccelerator,
+    validatePasteBindings,
+} from './autopaste.js';
 
 const APP_BUS_NAME = 'org.clipkit.ClipKit';
 const APP_OBJECT_PATH = '/org/clipkit/ClipKit';
@@ -34,7 +39,7 @@ const EXT_BUS_NAME = 'org.clipkit.ClipKit.Extension';
 const EXT_OBJECT_PATH = '/org/clipkit/ClipKit/Extension';
 const EXT_INTERFACE = 'org.clipkit.ClipKit.Extension';
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 const EXTENSION_UUID = 'clip-kit@local';
 
 const MAX_TEXT_BYTES = 1_000_000;
@@ -76,6 +81,15 @@ const IFACE_XML = `<node>
       <arg type="b" direction="out"/>
     </method>
     <method name="GetInfo">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="GetAutoPasteConfig">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="SetAutoPasteConfig">
+      <arg type="b" direction="in"/>
+      <arg type="s" direction="in"/>
+      <arg type="as" direction="in"/>
       <arg type="s" direction="out"/>
     </method>
   </interface>
@@ -811,6 +825,17 @@ export default class ClipKitExtension extends Extension {
                     invocation,
                 );
                 break;
+            case 'GetAutoPasteConfig':
+                this._handleGetAutoPasteConfig(invocation);
+                break;
+            case 'SetAutoPasteConfig':
+                this._handleSetAutoPasteConfig(
+                    Boolean(args[0]),
+                    args[1],
+                    args[2],
+                    invocation,
+                );
+                break;
             default:
                 this._reply(invocation, new GLib.Variant('(b)', [false]));
             }
@@ -831,6 +856,88 @@ export default class ClipKitExtension extends Extension {
             invocation.return_value(variant);
         } catch (_e) {
         }
+    }
+
+    _handleGetAutoPasteConfig(invocation) {
+        let payload;
+        try {
+            if (!this._settings)
+                throw new Error('settings unavailable');
+            payload = {
+                ok: true,
+                config: {
+                    auto_paste: Boolean(this._settings.get_boolean('auto-paste')),
+                    default_paste_keybinding: String(
+                        this._settings.get_string('default-paste-keybinding'),
+                    ),
+                    paste_keybindings: this._settings
+                        .get_strv('paste-keybindings')
+                        .map(String),
+                },
+            };
+        } catch (_e) {
+            payload = {ok: false, error: 'settings_read_failed'};
+        }
+        this._reply(invocation, new GLib.Variant('(s)', [JSON.stringify(payload)]));
+    }
+
+    _handleSetAutoPasteConfig(autoPaste, defaultAccelerator, bindings, invocation) {
+        let result = {ok: false, error: 'settings_write_failed'};
+        try {
+            if (!this._settings)
+                throw new Error('settings unavailable');
+            const normalizedDefault = normalizeAccelerator(defaultAccelerator);
+            if (normalizedDefault === null) {
+                result = {ok: false, error: 'invalid_shortcut'};
+            } else {
+                const normalizedBindings = validatePasteBindings(bindings ?? []);
+                if (!normalizedBindings.ok) {
+                    result = {ok: false, error: 'invalid_bindings'};
+                } else {
+                    const previousAuto = this._settings.get_boolean('auto-paste');
+                    const previousDefault = this._settings.get_string(
+                        'default-paste-keybinding',
+                    );
+                    const previousBindings = this._settings.get_strv('paste-keybindings');
+                    try {
+                        const appliedAuto = this._settings.set_boolean(
+                            'auto-paste',
+                            Boolean(autoPaste),
+                        );
+                        const appliedDefault = this._settings.set_string(
+                            'default-paste-keybinding',
+                            normalizedDefault,
+                        );
+                        const appliedBindings = this._settings.set_strv(
+                            'paste-keybindings',
+                            normalizedBindings.bindings,
+                        );
+                        if (!appliedAuto || !appliedDefault || !appliedBindings)
+                            throw new Error('settings write rejected');
+                        Gio.Settings.sync();
+                        result = {ok: true, error: ''};
+                    } catch (_writeError) {
+                        try {
+                            this._settings.set_boolean('auto-paste', previousAuto);
+                            this._settings.set_string(
+                                'default-paste-keybinding',
+                                previousDefault,
+                            );
+                            this._settings.set_strv(
+                                'paste-keybindings',
+                                previousBindings,
+                            );
+                            Gio.Settings.sync();
+                        } catch (_restoreError) {
+                        }
+                        result = {ok: false, error: 'settings_write_failed'};
+                    }
+                }
+            }
+        } catch (_e) {
+            result = {ok: false, error: 'settings_write_failed'};
+        }
+        this._reply(invocation, new GLib.Variant('(s)', [JSON.stringify(result)]));
     }
 
     _currentUid() {

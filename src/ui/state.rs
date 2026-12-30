@@ -326,7 +326,7 @@ impl PanelUiState {
         self.items.get(item_index).map(|item| item.id)
     }
 
-    fn set_toast(&mut self, kind: ToastKind, text: impl Into<String>, now: Instant) {
+    pub(crate) fn set_toast(&mut self, kind: ToastKind, text: impl Into<String>, now: Instant) {
         self.toast_seq = self.toast_seq.wrapping_add(1);
         self.toast = Some(Toast {
             kind,

@@ -56,9 +56,9 @@ Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-m
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**协议边界：** 不新增 D-Bus 方法、不修改 `SetClipboard` 签名、不升级 `PROTOCOL_VERSION`。自动粘贴是扩展在
-`SetClipboard` 成功后的内部 best-effort 行为；App 侧无需知道其结果。若未来需要把失败反馈给 UI，再另立协议
-版本，不在本规格范围。
+**协议边界：** 自动粘贴核心不新增 D-Bus 方法、不修改 `SetClipboard` 签名；配置 GUI 所需的
+`GetAutoPasteConfig` / `SetAutoPasteConfig` 与协议 v2 见 §5.1 与 12 §3.8。自动粘贴是扩展在 `SetClipboard`
+成功后的内部 best-effort 行为；App 侧无需知道其结果。若未来需要把失败反馈给 UI，再另立协议版本，不在本规格范围。
 
 ## 4. 关键时序
 
@@ -126,10 +126,17 @@ xterm|<Shift><Insert>
 - 支持主键：ASCII 字母/数字按 US 物理键位映射（`a`=30 … `v`=47）与 `Insert(110)`；其他字符/多字符键返回
   “不可解析”并跳过自动粘贴（不猜测布局、不逐字符合成文本）。
 - 解析失败或空 accelerator：不得抛异常到 Shell 主循环；记录 `reason=invalid_shortcut`，回退手动粘贴。
-- 配置由用户通过扩展 schema 的 `gsettings --schemadir ... set ...` 覆盖；后续如增加配置 UI 再单独设计。
-- 后续优化方向（已记录 `93-improvements-review.md` IMP-018）：希望在 clip-kit GUI 内直接点击切换 `auto-paste`
-  并编辑快捷键（默认/按 `WM_CLASS`）；因 schema 归扩展所有且当前不新增 D-Bus 方法/不升级
-  `PROTOCOL_VERSION`，需先设计 app↔extension 配置接口或新的协议版本，不在本次实现范围。
+- 配置由扩展 schema 承载，用户可在 clip-kit GUI 面板的「配置」浮层内直接切换 `auto-paste`，并通过**按键录制**
+  编辑 `default-paste-keybinding` 与按应用 `WM_CLASS|accelerator` 规则（默认快捷键录制框 + 按应用列表逐行重录/
+  删除/新增，见 30 §3）；App 通过扩展新增的配置 D-Bus 方法 `GetAutoPasteConfig` / `SetAutoPasteConfig`
+  （协议 v2，见 12 §3.8）读写，不直接访问 GSettings/dconf。仍可使用
+  `gsettings --schemadir ... set ...` 覆盖；浮层打开时读取当前值，保存时由扩展校验——默认快捷键无法解析
+  记 `invalid_shortcut`，任一条 `WM_CLASS|accelerator` 为空/缺 `|`/快捷键无法解析记 `invalid_bindings`，
+  校验失败不写入 schema，浮层显示错误并保留草稿；保存成功 toast `配置已保存`。扩展离线时浮层显示不可用提示、
+  不允许保存；加载/保存失败只显示固定中文错误（不回显原始错误消息或配置内容到日志）。
+- 录制仅支持修饰键（Ctrl/Shift/Alt/Super）加 ASCII 字母/数字/`Insert`，且至少包含一个修饰键；功能键/鼠标侧键
+  等不支持按键用于录入时提示固定错误。GUI 内修改全局唤起快捷键 `toggle-panel` 不在本规格范围（仍由
+  GNOME 设置/安装脚本管理，schema 默认 `Super+V`）。
 
 ### 5.2 目标窗口跟踪
 

@@ -18,7 +18,7 @@ use gpui::{App, AppContext as _, AsyncApp, KeyBinding, QuitMode, WindowHandle, W
 use gpui_platform::application;
 
 use crate::bridge::{
-    APP_ID, AppServer, BridgeError, BridgeEvent, ExtensionClient, ExtensionWatcher,
+    APP_ID, AppServer, AutoPasteConfig, BridgeError, BridgeEvent, ExtensionClient, ExtensionWatcher,
 };
 use crate::content::Content;
 use crate::spool::Spool;
@@ -60,9 +60,42 @@ impl WriteFailure {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigError {
+    Offline,
+    InvalidShortcut,
+    InvalidBindings,
+    ReadFailed,
+    WriteFailed,
+    Other,
+}
+
+impl ConfigError {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Offline => "扩展未连接",
+            Self::InvalidShortcut => "快捷键格式无效",
+            Self::InvalidBindings => "按应用快捷键格式无效",
+            Self::ReadFailed => "读取配置失败",
+            Self::WriteFailed => "保存配置失败",
+            Self::Other => "未知错误",
+        }
+    }
+}
+
 pub enum ExtensionTask {
     ActivatePanel,
-    WriteBack { content: Content, write_id: u64 },
+    WriteBack {
+        content: Content,
+        write_id: u64,
+    },
+    LoadAutoPasteConfig {
+        request_id: u64,
+    },
+    SaveAutoPasteConfig {
+        request_id: u64,
+        config: AutoPasteConfig,
+    },
     Shutdown,
 }
 
@@ -76,6 +109,14 @@ pub enum UiEvent {
     ImageReady {
         kind: ImageKind,
         id: i64,
+    },
+    AutoPasteConfigLoaded {
+        request_id: u64,
+        result: Result<AutoPasteConfig, ConfigError>,
+    },
+    AutoPasteConfigSaved {
+        request_id: u64,
+        result: Result<(), ConfigError>,
     },
     Shutdown,
 }
@@ -146,6 +187,18 @@ impl ExtensionHandle {
 
     pub fn cancel(&self, write_id: u64) {
         cancel_write(&self.cancelled, write_id);
+    }
+
+    pub fn load_auto_paste_config(&self, request_id: u64) -> bool {
+        self.tx
+            .send(ExtensionTask::LoadAutoPasteConfig { request_id })
+            .is_ok()
+    }
+
+    pub fn save_auto_paste_config(&self, request_id: u64, config: AutoPasteConfig) -> bool {
+        self.tx
+            .send(ExtensionTask::SaveAutoPasteConfig { request_id, config })
+            .is_ok()
     }
 }
 
@@ -243,6 +296,26 @@ impl ExtensionWorker {
                                     });
                                 }
                             }
+                        }
+                        ExtensionTask::LoadAutoPasteConfig { request_id } => {
+                            let result = match ensure_client(&mut client) {
+                                Some(extension) => extension
+                                    .get_auto_paste_config()
+                                    .map_err(|error| map_config_error(&error, false)),
+                                None => Err(ConfigError::Offline),
+                            };
+                            tracing::debug!(event = "auto_paste_config_load", ok = result.is_ok());
+                            (notify)(UiEvent::AutoPasteConfigLoaded { request_id, result });
+                        }
+                        ExtensionTask::SaveAutoPasteConfig { request_id, config } => {
+                            let result = match ensure_client(&mut client) {
+                                Some(extension) => extension
+                                    .set_auto_paste_config(&config)
+                                    .map_err(|error| map_config_error(&error, true)),
+                                None => Err(ConfigError::Offline),
+                            };
+                            tracing::debug!(event = "auto_paste_config_save", ok = result.is_ok());
+                            (notify)(UiEvent::AutoPasteConfigSaved { request_id, result });
                         }
                         ExtensionTask::Shutdown => break,
                     }
@@ -374,6 +447,49 @@ fn perform_write_back_with_client_cancellable(
             }
         }
     }
+}
+
+fn map_config_error(error: &BridgeError, saving: bool) -> ConfigError {
+    match error {
+        BridgeError::ConfigRejected(code) => match code.as_str() {
+            "invalid_shortcut" => ConfigError::InvalidShortcut,
+            "invalid_bindings" => ConfigError::InvalidBindings,
+            "settings_read_failed" => ConfigError::ReadFailed,
+            "settings_write_failed" => ConfigError::WriteFailed,
+            _ => ConfigError::Other,
+        },
+        BridgeError::Dbus(zbus::Error::MethodError(name, _, _))
+            if matches!(
+                name.as_str(),
+                "org.freedesktop.DBus.Error.ServiceUnknown"
+                    | "org.freedesktop.DBus.Error.NameHasNoOwner"
+                    | "org.freedesktop.DBus.Error.UnknownObject"
+            ) =>
+        {
+            ConfigError::Offline
+        }
+        BridgeError::Dbus(zbus::Error::FDO(fdo)) => match fdo.as_ref() {
+            zbus::fdo::Error::ServiceUnknown(_)
+            | zbus::fdo::Error::NameHasNoOwner(_)
+            | zbus::fdo::Error::UnknownObject(_) => ConfigError::Offline,
+            _ if saving => ConfigError::WriteFailed,
+            _ => ConfigError::ReadFailed,
+        },
+        _ if saving => ConfigError::WriteFailed,
+        _ => ConfigError::ReadFailed,
+    }
+}
+
+#[cfg(test)]
+pub fn test_extension_handle() -> (ExtensionHandle, mpsc::Receiver<ExtensionTask>) {
+    let (tx, rx) = mpsc::channel();
+    (
+        ExtensionHandle {
+            tx,
+            cancelled: Arc::new(Mutex::new(CancelSet::default())),
+        },
+        rx,
+    )
 }
 
 fn map_bridge_error(error: &BridgeError) -> WriteFailure {
@@ -627,6 +743,24 @@ async fn handle_event(event: UiEvent, cx: &mut AsyncApp, shared: &UiShared) {
                 }
             });
         }
+        UiEvent::AutoPasteConfigLoaded { request_id, result } => {
+            cx.update(|cx| {
+                if let Some(handle) = shared.slot.borrow().as_ref().copied() {
+                    let _ = handle.update(cx, |view, _window, cx| {
+                        view.on_config_loaded(request_id, result, cx);
+                    });
+                }
+            });
+        }
+        UiEvent::AutoPasteConfigSaved { request_id, result } => {
+            cx.update(|cx| {
+                if let Some(handle) = shared.slot.borrow().as_ref().copied() {
+                    let _ = handle.update(cx, |view, window, cx| {
+                        view.on_config_saved(request_id, result, window, cx);
+                    });
+                }
+            });
+        }
         UiEvent::Shutdown => {
             cx.update(|cx| cx.quit());
         }
@@ -872,7 +1006,22 @@ mod tests {
 
         #[zbus(name = "GetInfo")]
         fn get_info(&self) -> String {
-            r#"{"protocol":1,"uuid":"clip-kit@local","shell":"test"}"#.to_owned()
+            r#"{"protocol":2,"uuid":"clip-kit@local","shell":"test"}"#.to_owned()
+        }
+
+        #[zbus(name = "GetAutoPasteConfig")]
+        fn get_auto_paste_config(&self) -> String {
+            r#"{"ok":true,"config":{"auto_paste":true,"default_paste_keybinding":"<Control>v","paste_keybindings":[]}}"#.to_owned()
+        }
+
+        #[zbus(name = "SetAutoPasteConfig")]
+        fn set_auto_paste_config(
+            &self,
+            _auto_paste: bool,
+            _default_paste_keybinding: String,
+            _paste_keybindings: Vec<String>,
+        ) -> String {
+            r#"{"ok":true,"error":""}"#.to_owned()
         }
     }
 
@@ -898,6 +1047,52 @@ mod tests {
         ))
         .expect("own extension name");
         (connection, calls)
+    }
+
+    #[test]
+    fn map_config_error_maps_rejections_and_offline() {
+        assert_eq!(
+            map_config_error(
+                &BridgeError::ConfigRejected("invalid_shortcut".to_owned()),
+                true
+            ),
+            ConfigError::InvalidShortcut
+        );
+        assert_eq!(
+            map_config_error(
+                &BridgeError::ConfigRejected("invalid_bindings".to_owned()),
+                true
+            ),
+            ConfigError::InvalidBindings
+        );
+        assert_eq!(
+            map_config_error(
+                &BridgeError::ConfigRejected("settings_read_failed".to_owned()),
+                false
+            ),
+            ConfigError::ReadFailed
+        );
+        assert_eq!(
+            map_config_error(
+                &BridgeError::ConfigRejected("settings_write_failed".to_owned()),
+                true
+            ),
+            ConfigError::WriteFailed
+        );
+        assert_eq!(
+            map_config_error(&BridgeError::InvalidInfo("bad".to_owned()), false),
+            ConfigError::ReadFailed
+        );
+        assert_eq!(
+            map_config_error(&BridgeError::InvalidInfo("bad".to_owned()), true),
+            ConfigError::WriteFailed
+        );
+        assert_eq!(ConfigError::Offline.reason(), "扩展未连接");
+        assert_eq!(ConfigError::InvalidShortcut.reason(), "快捷键格式无效");
+        assert_eq!(
+            ConfigError::InvalidBindings.reason(),
+            "按应用快捷键格式无效"
+        );
     }
 
     #[test]
@@ -1040,5 +1235,109 @@ mod tests {
             0
         );
         drop(reject_conn);
+    }
+
+    struct ConfigMockExtension {
+        calls: Arc<Mutex<Vec<AutoPasteConfig>>>,
+        reject: Option<&'static str>,
+    }
+
+    #[zbus::interface(name = "org.clipkit.ClipKit.Extension")]
+    impl ConfigMockExtension {
+        #[zbus(name = "GetAutoPasteConfig")]
+        fn get_auto_paste_config(&self) -> String {
+            r#"{"ok":true,"config":{"auto_paste":false,"default_paste_keybinding":"<Shift><Insert>","paste_keybindings":["xterm|<Shift><Insert>"]}}"#.to_owned()
+        }
+
+        #[zbus(name = "SetAutoPasteConfig")]
+        fn set_auto_paste_config(
+            &self,
+            auto_paste: bool,
+            default_paste_keybinding: String,
+            paste_keybindings: Vec<String>,
+        ) -> String {
+            if let Some(error) = self.reject {
+                return format!(r#"{{"ok":false,"error":"{error}"}}"#);
+            }
+            self.calls.lock().unwrap().push(AutoPasteConfig {
+                auto_paste,
+                default_paste_keybinding,
+                paste_keybindings,
+            });
+            r#"{"ok":true,"error":""}"#.to_owned()
+        }
+    }
+
+    #[test]
+    fn config_client_roundtrip_and_rejection() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("skipping: dbus-daemon is unavailable");
+            return;
+        };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let connection = zbus::block_on(
+            zbus::connection::Builder::address(bus.address.as_str())
+                .serve_at(
+                    EXT_OBJECT_PATH,
+                    ConfigMockExtension {
+                        calls: calls.clone(),
+                        reject: None,
+                    },
+                )
+                .build(),
+        )
+        .expect("config mock");
+        zbus::block_on(connection.request_name_with_flags(
+            crate::bridge::EXT_BUS_NAME,
+            zbus::fdo::RequestNameFlags::DO_NOT_QUEUE,
+        ))
+        .expect("own extension name");
+        let client = ExtensionClient::with_connection(Arc::new(connect(&bus.address)));
+
+        let loaded = client.get_auto_paste_config().expect("get config");
+        assert_eq!(
+            loaded,
+            AutoPasteConfig {
+                auto_paste: false,
+                default_paste_keybinding: "<Shift><Insert>".to_owned(),
+                paste_keybindings: vec!["xterm|<Shift><Insert>".to_owned()],
+            }
+        );
+        let update = AutoPasteConfig {
+            auto_paste: true,
+            default_paste_keybinding: "<Control>v".to_owned(),
+            paste_keybindings: vec!["kitty|<Shift><Control>v".to_owned()],
+        };
+        client.set_auto_paste_config(&update).expect("save config");
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            std::slice::from_ref(&update)
+        );
+
+        // Reject response maps to a matchable error code.
+        drop(connection);
+        drop(client);
+        let reject_conn = zbus::block_on(
+            zbus::connection::Builder::address(bus.address.as_str())
+                .serve_at(
+                    EXT_OBJECT_PATH,
+                    ConfigMockExtension {
+                        calls: calls.clone(),
+                        reject: Some("invalid_shortcut"),
+                    },
+                )
+                .build(),
+        )
+        .expect("reject config mock");
+        zbus::block_on(reject_conn.request_name_with_flags(
+            crate::bridge::EXT_BUS_NAME,
+            zbus::fdo::RequestNameFlags::DO_NOT_QUEUE,
+        ))
+        .expect("own extension name");
+        let reject_client = ExtensionClient::with_connection(Arc::new(connect(&bus.address)));
+        let error = reject_client
+            .set_auto_paste_config(&update)
+            .expect_err("rejected config");
+        assert_eq!(map_config_error(&error, true), ConfigError::InvalidShortcut);
     }
 }

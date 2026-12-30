@@ -117,6 +117,21 @@ def main():
     ext_dir = setup_extension()
     schema_dir = os.path.join(ext_dir, "schemas")
 
+    def call_extension(method, signature=None, args=None):
+        conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        payload = GLib.Variant(signature, args) if signature else None
+        return conn.call_sync(
+            EXT_BUS_NAME,
+            "/org/clipkit/ClipKit/Extension",
+            "org.clipkit.ClipKit.Extension",
+            method,
+            payload,
+            None,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            5000,
+            None,
+        ).unpack()[0]
+
     def gsettings_get(key):
         out = subprocess.run(
             [
@@ -200,6 +215,118 @@ def main():
             "[clip-kit] tray indicator ready"
             if indicator_log
             else read_text(shell_log_path)[-500:],
+        )
+
+        # Protocol v2 + auto-paste config D-Bus interface (MOD-006 / IMP-018).
+        try:
+            info = json.loads(call_extension("GetInfo"))
+            info_protocol = info.get("protocol")
+        except Exception as exc:  # noqa: BLE001
+            info_protocol = None
+        record("extension_protocol_v2", info_protocol == 2, f"protocol={info_protocol}")
+
+        try:
+            get_initial = json.loads(call_extension("GetAutoPasteConfig"))
+            set_valid = json.loads(
+                call_extension(
+                    "SetAutoPasteConfig",
+                    "(bsas)",
+                    (
+                        False,
+                        "<Shift><Insert>",
+                        ["kitty|<Shift><Control>v", "xterm|<Shift><Insert>"],
+                    ),
+                )
+            )
+            get_after_set = json.loads(call_extension("GetAutoPasteConfig"))
+            schema_auto = gsettings_get("auto-paste")
+            schema_default = gsettings_get("default-paste-keybinding")
+            schema_bindings = gsettings_get("paste-keybindings")
+            set_bad_shortcut = json.loads(
+                call_extension(
+                    "SetAutoPasteConfig",
+                    "(bsas)",
+                    (True, "bad-shortcut", ["kitty|<Shift><Control>v"]),
+                )
+            )
+            set_bad_bindings = json.loads(
+                call_extension(
+                    "SetAutoPasteConfig",
+                    "(bsas)",
+                    (True, "<Control>v", ["no-separator"]),
+                )
+            )
+            get_after_reject = json.loads(call_extension("GetAutoPasteConfig"))
+            schema_unchanged = (
+                gsettings_get("auto-paste") == "false"
+                and gsettings_get("default-paste-keybinding") == "'<Shift><Insert>'"
+            )
+            restore_defaults = json.loads(
+                call_extension(
+                    "SetAutoPasteConfig",
+                    "(bsas)",
+                    (
+                        True,
+                        "<Control>v",
+                        [
+                            "kitty|<Shift><Control>v",
+                            "Alacritty|<Shift><Control>v",
+                            "org.gnome.Terminal|<Shift><Control>v",
+                            "org.gnome.Ptyxis|<Shift><Control>v",
+                            "xterm|<Shift><Insert>",
+                        ],
+                    ),
+                )
+            )
+            get_restored = json.loads(call_extension("GetAutoPasteConfig"))
+            config_error = None
+        except Exception as exc:  # noqa: BLE001
+            get_initial = set_valid = get_after_set = get_after_reject = None
+            set_bad_shortcut = set_bad_bindings = restore_defaults = get_restored = None
+            schema_auto = schema_default = schema_bindings = ""
+            schema_unchanged = False
+            config_error = str(exc)
+        record(
+            "config_dbus_get_and_set_roundtrip",
+            config_error is None
+            and get_initial
+            and get_initial.get("ok") is True
+            and get_initial.get("config", {}).get("auto_paste") is True
+            and get_initial.get("config", {}).get("default_paste_keybinding") == "<Control>v"
+            and "xterm|<Shift><Insert>"
+            in get_initial.get("config", {}).get("paste_keybindings", [])
+            and set_valid.get("ok") is True
+            and get_after_set.get("config", {}).get("auto_paste") is False
+            and get_after_set.get("config", {}).get("default_paste_keybinding")
+            == "<Shift><Insert>"
+            and get_after_set.get("config", {}).get("paste_keybindings")
+            == ["kitty|<Shift><Control>v", "xterm|<Shift><Insert>"]
+            and schema_auto == "false"
+            and schema_default == "'<Shift><Insert>'"
+            and "kitty|<Shift><Control>v" in schema_bindings
+            and "xterm|<Shift><Insert>" in schema_bindings,
+            f"error_occurred={config_error is not None} set_ok={bool(set_valid and set_valid.get('ok'))} "
+            f"after_ok={bool(get_after_set and get_after_set.get('ok'))} "
+            f"auto={schema_auto} default={schema_default}",
+        )
+        record(
+            "config_dbus_rejects_invalid_without_writing",
+            config_error is None
+            and set_bad_shortcut == {"ok": False, "error": "invalid_shortcut"}
+            and set_bad_bindings == {"ok": False, "error": "invalid_bindings"}
+            and schema_unchanged
+            and get_after_reject.get("config", {}).get("auto_paste") is False
+            and get_after_reject.get("config", {}).get("default_paste_keybinding")
+            == "<Shift><Insert>"
+            and restore_defaults.get("ok") is True
+            and get_restored.get("config", {}).get("auto_paste") is True
+            and get_restored.get("config", {}).get("default_paste_keybinding")
+            == "<Control>v"
+            and len(get_restored.get("config", {}).get("paste_keybindings", [])) == 5,
+            f"shortcut_code={set_bad_shortcut.get('error')} bindings_code={set_bad_bindings.get('error')} "
+            f"schema_unchanged={schema_unchanged} "
+            f"restore_ok={bool(restore_defaults and restore_defaults.get('ok'))} "
+            f"restored_count={len((get_restored or {}).get('config', {}).get('paste_keybindings', []))}",
         )
 
         # auto-paste defaults to true; with no previous focus target the

@@ -71,7 +71,7 @@ extension/clip-kit@local/
 - 写回成功后、返回 `true` 前，若 `auto-paste` 为真且存在有效的历史焦点目标，扩展在进程内安排自动粘贴
   （约 30 ms 后恢复目标窗口焦点、有界等待 `focus-window == target`、约 120 ms 稳定等待后同步复核焦点并注入
   粘贴快捷键，见 §3.7 与 [31-auto-paste.md](31-auto-paste.md)）。自动粘贴是扩展内部 best-effort 行为：
-  不新增 D-Bus 方法、不修改 `SetClipboard` 签名、不升级 `PROTOCOL_VERSION`，失败静默回退手动粘贴。
+  不修改 `SetClipboard` 签名；配置 GUI 另增配置方法并把协议升级到 v2（§3.8），失败静默回退手动粘贴。
 - 禁止调用任何外部进程（`wl-copy`/`wl-paste` 等）。
 
 ### 3.4 热键与唤起
@@ -119,7 +119,8 @@ extension/clip-kit@local/
   `default-paste-keybinding`（`s`，默认 `<Control>v`）、`paste-keybindings`（`as`，`WM_CLASS|accelerator`，
   默认含 `kitty`/`Alacritty`/`org.gnome.Terminal`/`org.gnome.Ptyxis` 的 `<Shift><Control>v` 与 `xterm` 的
   `<Shift><Insert>`）。匹配 class 或 instance 大小写不敏感；未匹配使用默认快捷键；解析失败/空值记
-  `invalid_shortcut` 并回退手动粘贴。配置由 `gsettings --schemadir <扩展>/schemas set ...` 覆盖，无配置 UI。
+  `invalid_shortcut` 并回退手动粘贴。配置由扩展 schema 承载，可通过 GUI「配置」浮层（§3.8）或
+  `gsettings --schemadir <扩展>/schemas set ...` 覆盖。
 - 目标窗口跟踪：`notify::focus-window` 记录非面板、非桌面/锁屏的正常窗口（`win`/稳定 id/`wm_class`/`instance`）；
   `ActivatePanel` 在激活面板前再显式捕获一次当前非面板焦点。注入前必须下线校验目标仍存活于
   `global.get_window_actors()`、非面板、未最小化，且当前 `focus_window` 严格等于目标；目标标题绝不写日志。
@@ -140,6 +141,23 @@ extension/clip-kit@local/
   日志仅 `console.log('[clip-kit] auto_paste write_id=<n> ok=<bool> reason=<enum>')` 元信息，不含剪贴板内容、
   窗口标题/class、搜索词或原始异常消息。
 
+### 3.8 配置 D-Bus 接口（协议 v2）
+
+- `PROTOCOL_VERSION = 2`（App 与扩展同步升级）；旧协议扩展握手失败视为 offline，避免在未同步时调用配置方法。
+- 扩展 D-Bus 接口新增两个方法：
+  - `GetAutoPasteConfig() -> s`：返回 JSON `{"ok":true,"config":{"auto_paste":bool,"default_paste_keybinding":"...","paste_keybindings":["..."]}}`；
+    读取 schema 抛错时返回 `{"ok":false,"error":"settings_read_failed"}`。
+  - `SetAutoPasteConfig(auto_paste b, default_paste_keybinding s, paste_keybindings as) -> s`：先校验再写入；
+    成功写入并 `Gio.Settings.sync()` 后返回 `{"ok":true,"error":""}`。校验规则：默认快捷键必须能被
+    `autopaste.js` 的加速器解析器解析（否则 `ok=false,error="invalid_shortcut"`）；`paste-keybindings` 每项
+    去掉首尾空白后必须形如 `WM_CLASS|accelerator`（类非空且 ≤128 字符、不含控制字符/`;`/`|`，快捷键可解析且
+    ≤128 字符，否则 `ok=false,error="invalid_bindings"`），空白项被忽略，写入规范化后的列表；默认快捷键同样
+    需 ≤128 字符；写入 API 返回 false 或抛错视为失败并尽力恢复旧值，返回 `error="settings_write_failed"`。
+    校验失败不修改 schema。
+- 配置接口只读写 schema 三键，不修改 `toggle-panel`；不新增持久化文件，不记录配置值/错误原文日志；App 不清空或
+  重置历史。既有 `SetClipboard` / `ActivatePanel` / `GetInfo` 签名不变。
+- App 侧通过扩展操作线程调用配置方法（与写回共用 D-Bus 客户端序列化边界，超时 5 s），UI 只接收加载/保存结果。
+
 ## 4. Spool 文件交接（替代大块 D-Bus payload）
 
 - 目录：`$XDG_RUNTIME_DIR/clip-kit/spool/`，权限 `0700`；不得回退到 `/tmp`；扩展校验 `XDG_RUNTIME_DIR` 存在、
@@ -159,7 +177,7 @@ extension/clip-kit@local/
 
 - 启动 D-Bus 服务线程：申请 `org.clipkit.ClipKit` 时仅使用 `DoNotQueue`（不替换/不排队已有实例），已存在实例时
   返回 `AlreadyRunning`；监听 `org.clipkit.ClipKit.Extension` 的 owner 变化并调用 `GetInfo` 握手校验
-  `protocol == 1` 后才发送 `ExtensionStatus { online: true }`；协议不匹配记录 warn（仅版本号）并报告 offline。
+  `protocol == 2` 后才发送 `ExtensionStatus { online: true }`；协议不匹配记录 warn（仅版本号）并报告 offline。
 - `Capture`：D-Bus 线程只做参数/MIME/大小与 spool 元数据快速校验（路径、属主、普通文件、长度严格匹配），通过后
   投递 `CaptureFromSpool` 给 worker 并立即返回 bool；spool 文件读取、内容解码校验与删除、DB 写入都在 worker 线程
   完成并发送 `HistoryChanged`；读/校验失败记录 warn 元信息并删除 spool。
@@ -200,7 +218,8 @@ extension/clip-kit@local/
 | ---- | ---- |
 | 扩展未安装/被禁用 | App 常驻；面板顶部显示“GNOME 扩展未连接，剪贴板记录已暂停”；捕获无来源；写回返回错误提示；顶栏无托盘图标 |
 | 托盘指示器创建失败 | 仅 debug 日志；捕获/写回/热键照常；顶栏无图标 |
-| 扩展与 app 协议版本不一致 | watcher 握手失败视为扩展不可用（online=false），日志 warn（仅版本号） |
+| 扩展与 app 协议版本不一致 | watcher 握手失败视为扩展不可用（online=false），日志 warn（仅版本号）；提示重新安装扩展并注销重登 |
+| GUI 配置读取/保存失败 | 浮层显示固定错误文案（`读取配置失败` / `快捷键格式无效` / `按应用快捷键格式无效` / `保存配置失败` / `扩展未连接`），保留用户草稿，不修改 schema；写回/捕获继续按现有 schema 值运行 |
 | 扩展 `Toggle` 时 app 未运行 | 扩展以 `NO_AUTO_START` 调用失败后 `Main.notify` 提示服务未运行；不自动拉起 |
 | 重复启动 `clip-kit`/`--daemon` | 检测已有实例后记录 already_running 并退出 0；`clip-kit toggle` 转发 Toggle |
 | 写回超时/失败 | 面板保持打开，toast 显示“写回失败”；不新增历史；清理 spool 与 WriteGuard；不建立自动粘贴 pending |

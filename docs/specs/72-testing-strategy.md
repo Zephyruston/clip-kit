@@ -53,7 +53,7 @@ Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10
 
 | # | 用例 | 断言 |
 | - | ---- | ---- |
-| E1 | 扩展加载与握手 | app 观察到扩展在线；`GetInfo.protocol == 1`；keybinding `_allowedKeybindings['toggle-panel'] == 3` |
+| E1 | 扩展加载与握手 | app 观察到扩展在线；`GetInfo.protocol == 2`；keybinding `_allowedKeybindings['toggle-panel'] == 3` |
 | E2 | 捕获文本 | Xwayland `xsel`（夹具）写入中文/多行合成文本 → 扩展 spool → app 入库；日志/DB 条目正确；无内容日志 |
 | E3 | 捕获图片 | 夹具写 PNG/JPEG（经扩展或 Xwayland 客户端）→ 入库、尺寸/缩略图文件存在且权限正确 |
 | E4 | 去重与顺序 | 连续捕获 A、B、A → 顺序 A、B 按规则去重/移动，不重复 |
@@ -68,6 +68,8 @@ Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10
 | E13 | 自动粘贴取消路径（隔离） | 隔离临时 XDG/schema 下验证 `invalid_shortcut`（非法快捷键）、pending 期间 `DisableExtension`（`disabled`）、外部 `xsel` 写剪贴板（`clipboard_changed`）、再次 `ActivatePanel`（`panel_opened`）均零注入且日志仅含枚举元信息 |
 | E14 | 自动粘贴日志隐私（隔离） | 上述合成标记内容均不出现在 shell/probe/zenity/test/service 日志；`auto_paste` 行只含 `write_id`/`ok`/`reason` |
 | E15 | 面板快选修饰键（组件） | `Alt+1..9` 在修饰键未释放时暂存，释放后才写回；其它写回/搜索/过滤/多选 Esc 路径会取消待写回项，不产生过期写回 |
+| E16 | 配置 D-Bus 接口（隔离） | 隔离临时 XDG 下 `GetAutoPasteConfig` 返回默认三键；`SetAutoPasteConfig` 合法值落 schema 并可回读；非法默认快捷键/非法绑定返回 `invalid_shortcut`/`invalid_bindings` 且 schema 不变；GJS 纯函数测试覆盖绑定校验/规范化 |
+| E17 | 面板配置浮层（组件） | 头部 `[配置]` 加载/展示/开关/保存/取消；离线禁用且不查询扩展；加载失败可重试；保存校验失败保留草稿并显示固定错误；快捷键录制（组合键映射/裸键提示/Esc 取消）、按应用新增/重录/删除；浮层打开时列表 Enter/Delete 不触发写回/删除，Esc 先关浮层再关面板 |
 
 真实物理 `Super+V` 和真实 fcitx5 物理输入无法在 headless 覆盖，列入 §5 真机清单。
 
@@ -88,8 +90,9 @@ Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10
      粘贴且剪贴板仍为该项、历史不变；终端按 `WM_CLASS` 配置 `Shift+Ctrl+V`；`auto-paste=false` 恢复手动 `Ctrl+V`；
      目标关闭/焦点被抢走时不注入；待粘贴期间外部复制不注入；写回失败面板不关且无注入；图片粘贴；日志无内容/标题；
      扩展 disable 后无延迟注入；
-  5. 失焦自动关闭；多显示器（如有）；扩展禁用时界面提示；
-  6. 旧 `clip-board` 冲突检测只告警不改配置。
+  5. 面板「配置」浮层（MOD-006）：开关/默认快捷键/按应用规则编辑保存后 `gsettings` 值与写回行为一致；非法快捷键或绑定保存报错且不写 schema；扩展离线时不可保存；Esc 只关闭浮层；
+  6. 失焦自动关闭；多显示器（如有）；扩展禁用时界面提示；
+  7. 旧 `clip-board` 冲突检测只告警不改配置。
 
 ## 6. 质量门禁与 CI
 

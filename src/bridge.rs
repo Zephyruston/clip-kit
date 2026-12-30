@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zbus::connection::Builder as ConnectionBuilder;
 use zbus::fdo::DBusProxy;
@@ -18,7 +18,7 @@ use crate::content::{Content, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, mime_allowed, tex
 use crate::spool::{Spool, SpoolError};
 use crate::worker::{CoreCommand, CoreEvent};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const APP_BUS_NAME: &str = "org.clipkit.ClipKit";
 pub const APP_OBJECT_PATH: &str = "/org/clipkit/ClipKit";
 pub const APP_INTERFACE: &str = "org.clipkit.ClipKit";
@@ -39,6 +39,8 @@ pub enum BridgeError {
     InvalidInfo(String),
     #[error("extension protocol mismatch: expected {expected}, got {got}")]
     ProtocolMismatch { expected: u32, got: u32 },
+    #[error("extension rejected config: {0}")]
+    ConfigRejected(String),
     #[error("extension rejected clipboard write")]
     ExtensionRejected,
     #[error("another clip-kit instance is already running")]
@@ -67,6 +69,30 @@ pub struct ExtensionInfo {
     pub uuid: String,
     #[serde(default)]
     pub shell: String,
+}
+
+/// Auto-paste configuration owned by the extension schema (protocol v2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoPasteConfig {
+    pub auto_paste: bool,
+    pub default_paste_keybinding: String,
+    pub paste_keybindings: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GetConfigResponse {
+    ok: bool,
+    #[serde(default)]
+    error: String,
+    #[serde(default)]
+    config: Option<AutoPasteConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetConfigResponse {
+    ok: bool,
+    #[serde(default)]
+    error: String,
 }
 
 /// Blocking client for the extension's exported D-Bus interface.
@@ -155,6 +181,56 @@ impl ExtensionClient {
                 .call("SetClipboard", &(mime, size, path, write_id))
                 .await?;
             Ok(ok)
+        })
+    }
+
+    pub fn get_auto_paste_config(&self) -> Result<AutoPasteConfig, BridgeError> {
+        zbus::block_on(async {
+            let proxy = Proxy::new(
+                self.conn.as_ref(),
+                EXT_BUS_NAME,
+                EXT_OBJECT_PATH,
+                EXT_INTERFACE,
+            )
+            .await?;
+            let raw: String = proxy.call("GetAutoPasteConfig", &()).await?;
+            let response: GetConfigResponse = serde_json::from_str(&raw)
+                .map_err(|error| BridgeError::InvalidInfo(error.to_string()))?;
+            if !response.ok {
+                return Err(BridgeError::ConfigRejected(response.error));
+            }
+            response
+                .config
+                .ok_or_else(|| BridgeError::InvalidInfo("missing auto-paste config".to_owned()))
+        })
+    }
+
+    pub fn set_auto_paste_config(&self, config: &AutoPasteConfig) -> Result<(), BridgeError> {
+        zbus::block_on(async {
+            let proxy = Proxy::new(
+                self.conn.as_ref(),
+                EXT_BUS_NAME,
+                EXT_OBJECT_PATH,
+                EXT_INTERFACE,
+            )
+            .await?;
+            let raw: String = proxy
+                .call(
+                    "SetAutoPasteConfig",
+                    &(
+                        config.auto_paste,
+                        config.default_paste_keybinding.as_str(),
+                        config.paste_keybindings.as_slice(),
+                    ),
+                )
+                .await?;
+            let response: SetConfigResponse = serde_json::from_str(&raw)
+                .map_err(|error| BridgeError::InvalidInfo(error.to_string()))?;
+            if response.ok {
+                Ok(())
+            } else {
+                Err(BridgeError::ConfigRejected(response.error))
+            }
         })
     }
 
@@ -681,16 +757,16 @@ mod tests {
     #[test]
     fn extension_info_is_parsed_and_handshake_checks_protocol() {
         let info: ExtensionInfo =
-            serde_json::from_str(r#"{"protocol":1,"uuid":"clip-kit@local","shell":"51.2"}"#)
+            serde_json::from_str(r#"{"protocol":2,"uuid":"clip-kit@local","shell":"51.2"}"#)
                 .unwrap();
-        assert_eq!(info.protocol, 1);
+        assert_eq!(info.protocol, 2);
         assert_eq!(info.uuid, "clip-kit@local");
         assert_eq!(info.shell, "51.2");
         let mismatch = BridgeError::ProtocolMismatch {
             expected: PROTOCOL_VERSION,
-            got: 2,
+            got: 3,
         };
-        assert!(mismatch.to_string().contains("expected 1, got 2"));
+        assert!(mismatch.to_string().contains("expected 2, got 3"));
     }
 
     #[test]
