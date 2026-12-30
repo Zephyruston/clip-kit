@@ -100,6 +100,13 @@ test -f "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local/schemas/gschemas.c
 test -f "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local/icons/clip-kit-symbolic.svg"
 schema_default=$(gsettings --schemadir "$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local/schemas" get org.gnome.shell.extensions.clip-kit toggle-panel)
 [[ "$schema_default" == *"<Super>v"* && "$schema_default" != *"Shift"* ]]
+SCHEMADIR="$XDG_DATA_HOME/gnome-shell/extensions/clip-kit@local/schemas"
+auto_paste_default=$(gsettings --schemadir "$SCHEMADIR" get org.gnome.shell.extensions.clip-kit auto-paste)
+[[ "$auto_paste_default" == "true" ]]
+default_paste_keybinding=$(gsettings --schemadir "$SCHEMADIR" get org.gnome.shell.extensions.clip-kit default-paste-keybinding)
+[[ "$default_paste_keybinding" == *"<Control>v"* ]]
+paste_keybindings=$(gsettings --schemadir "$SCHEMADIR" get org.gnome.shell.extensions.clip-kit paste-keybindings)
+python3 -c "import ast,sys; items=ast.literal_eval(sys.argv[1]); assert \"kitty|<Shift><Control>v\" in items and \"Alacritty|<Shift><Control>v\" in items and \"org.gnome.Terminal|<Shift><Control>v\" in items and \"org.gnome.Ptyxis|<Shift><Control>v\" in items and \"xterm|<Shift><Insert>\" in items, items" "$paste_keybindings"
 test -f "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"
 rg -q "^Exec=${HOME}/.local/bin/clip-kit$" "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"
 rg -q "^Icon=org.clipkit.ClipKit$" "$XDG_CONFIG_HOME/autostart/clip-kit.desktop"

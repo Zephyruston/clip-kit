@@ -1,14 +1,19 @@
 # 72-testing-strategy: 测试金字塔、隔离夹具与真机清单
 
-Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10-data-model.md](10-data-model.md)、[12-gnome-integration.md](12-gnome-integration.md)、[30-ui.md](30-ui.md)、[70-security.md](70-security.md)
+Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10-data-model.md](10-data-model.md)、[12-gnome-integration.md](12-gnome-integration.md)、[30-ui.md](30-ui.md)、[31-auto-paste.md](31-auto-paste.md)、[70-security.md](70-security.md)
 
 ## 1. 原则
 
 - 测试只用合成数据（`hello 中文 123`、`SECRET_MARKER_...`、生成的小 PNG），绝不读取或断言真实用户剪贴板内容。
 - 生产路径绝不调用 `wl-copy`/`wl-paste`；测试可在隔离环境用 Xwayland `xsel` 作为外部剪贴板夹具，但 PATH 中放置
   失败 stub 的 `wl-copy`/`wl-paste` 断言生产二进制未调用它们。
-- 任何涉及 GNOME Shell/dconf 的测试必须完全隔离：临时 `XDG_RUNTIME_DIR`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_CACHE_HOME`
-  在启动 `dbus-run-session` **外层**导出，测试前后比较真实 `~/.config/dconf/user` 哈希与真实 `org.gnome.shell enabled-extensions`。
+- **GNOME 会话隔离红线（最高优先级）**：任何涉及 GNOME Shell/dconf/扩展的测试、spike 或临时脚本必须完全隔离：
+  临时 `XDG_RUNTIME_DIR`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_CACHE_HOME` 必须在启动 `dbus-run-session` **外层**导出，
+  并在该 session 内启动 headless `gnome-shell`、执行 `gsettings`/`dconf`。**禁止在真实会话（包括 `dbus-run-session` 外层）
+  执行 `gsettings set`/`dconf write`**：即使设置了临时 `XDG_CONFIG_HOME`，`gsettings` 仍可能通过真实 session bus 命中真实
+  `dconf-service`，覆盖真实 `enabled-extensions` 并停用用户全部扩展（2026-12-30 已发生并恢复的事故）。
+  测试/实验前后必须比较真实 `~/.config/dconf/user` 哈希与真实 `org.gnome.shell enabled-extensions`；无法验证隔离不得运行；
+  误改真实配置时立即恢复并明确报告用户。
 - 不为了测试通过降低阈值/删断言；`make verify` 必须通过。
 
 ## 2. 单元测试（核心逻辑，无 GUI/无 D-Bus）
@@ -24,6 +29,9 @@ Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10
   清空两步确认 3s 超时、写回 in-flight 去抖。
 - WriteGuard：write_id/hash/deadline 抑制、hint 匹配/不匹配、过期清理、队列上限 16。
 - spool 路径校验：目录穿越、symlink、大小不符、非普通文件、超限、正常读写删除。
+- 扩展自动粘贴纯函数（`gjs -m scripts/test_autopaste.js`，随 `make test-gnome-isolated` 执行）：accelerator
+  解析（modifier 别名/大小写/字母数字/`Insert`/重复 modifier/空值/非法输入）、`WM_CLASS` class/instance
+  大小写不敏感匹配与默认回退、evdev keycode 映射、按键序列 pressed/released 顺序。
 
 ## 3. 集成测试（进程内 / 临时目录）
 
@@ -37,8 +45,9 @@ Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10
 ## 4. 隔离 headless GNOME Shell 端到端（CI 可运行，参考 spike 夹具）
 
 方法：外层临时 XDG + `dbus-run-session` → `gnome-shell --wayland --headless --virtual-monitor 1280x800`
-→ 临时 `XDG_DATA_HOME` 安装真实扩展 + 编译 schema + 设置 enabled-extensions → 启动被测 `clip-kit`（测试用临时
-`XDG_DATA_HOME` 数据目录、`WAYLAND_DISPLAY=wayland-0`）。
+→ 临时 `XDG_DATA_HOME` 安装真实扩展 + 编译 schema + 在 **`dbus-run-session` 内**设置 enabled-extensions → 启动被测 `clip-kit`（测试用临时
+`XDG_DATA_HOME` 数据目录、`WAYLAND_DISPLAY=wayland-0`）。禁止在 `dbus-run-session` 外执行任何 `gsettings set`/`dconf write`；
+运行前先保存真实 dconf 哈希与 enabled-extensions 基线，运行后校验未变化。
 
 用例：
 
@@ -54,6 +63,11 @@ Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10
 | E8 | spool 清理 | 成功/失败/取消后 spool 目录无残留；畸形 spool 被拒绝 |
 | E9 | 启动/退出 | 单实例：第二个 `clip-kit toggle` 转发后退出；退出后无残留线程/临时文件 |
 | E10 | 隔离校验 | 测试前后真实 dconf 哈希与真实 enabled-extensions 不变；真实扩展目录未被改动 |
+| E11 | schema/安装脚本默认值 | `test-install-gnome.sh` 断言 `auto-paste=true`、`default-paste-keybinding='<Control>v'` 与 `paste-keybindings` 终端默认规则；隔离测试断言 schema 三键默认值 |
+| E12 | 自动粘贴回退 | `auto-paste=true` 无历史焦点目标时 `SetClipboard` 仍成功、只记 `auto_paste ... reason=no_target`、无崩溃/无注入；`auto-paste=false` 下现有 E1–E10 全部通过 |
+| E13 | 自动粘贴取消路径（隔离） | 隔离临时 XDG/schema 下验证 `invalid_shortcut`（非法快捷键）、pending 期间 `DisableExtension`（`disabled`）、外部 `xsel` 写剪贴板（`clipboard_changed`）、再次 `ActivatePanel`（`panel_opened`）均零注入且日志仅含枚举元信息 |
+| E14 | 自动粘贴日志隐私（隔离） | 上述合成标记内容均不出现在 shell/probe/zenity/test/service 日志；`auto_paste` 行只含 `write_id`/`ok`/`reason` |
+| E15 | 面板快选修饰键（组件） | `Alt+1..9` 在修饰键未释放时暂存，释放后才写回；其它写回/搜索/过滤/多选 Esc 路径会取消待写回项，不产生过期写回 |
 
 真实物理 `Super+V` 和真实 fcitx5 物理输入无法在 headless 覆盖，列入 §5 真机清单。
 
@@ -70,8 +84,12 @@ Status: stable v1 · Owner: clip-kit · Depends on: [00-prd.md](00-prd.md)、[10
   1. 运行 `scripts/install-gnome.sh`，按提示注销重登；
   2. 物理按 `Super+V` 打开/关闭；焦点屏居中；输入中文搜索；复制文本/截图自动入库；
   3. 选中写回后在其它应用 `Ctrl+V` 粘贴；历史不新增不重排；
-  4. 失焦自动关闭；多显示器（如有）；扩展禁用时界面提示；
-  5. 旧 `clip-board` 冲突检测只告警不改配置。
+  4. 自动粘贴（见 31 §9.1，需用户配合真实会话，先备份/恢复配置并遵守隔离红线）：文本输入框点击/Enter/Alt+数字直接
+     粘贴且剪贴板仍为该项、历史不变；终端按 `WM_CLASS` 配置 `Shift+Ctrl+V`；`auto-paste=false` 恢复手动 `Ctrl+V`；
+     目标关闭/焦点被抢走时不注入；待粘贴期间外部复制不注入；写回失败面板不关且无注入；图片粘贴；日志无内容/标题；
+     扩展 disable 后无延迟注入；
+  5. 失焦自动关闭；多显示器（如有）；扩展禁用时界面提示；
+  6. 旧 `clip-board` 冲突检测只告警不改配置。
 
 ## 6. 质量门禁与 CI
 

@@ -108,9 +108,13 @@ UI 独立为 GPUI 进程，避免把完整面板 UI 放进 `gnome-shell` 进程�
 1. **schema 位置**：必须放在扩展目录 `schemas/` 并编译，放扩展根目录会让 `this.getSettings()` 抛错。
 2. **GNOME Shell 51 API**：`global.display.get_window_actors` 不存在，必须用 `global.get_window_actors()`，
    经 `actor.meta_window` 取 `Meta.Window`；GPUI 窗口的 `get_wm_class()` 可稳定匹配 app_id。
-3. **隔离测试必须在 `dbus-run-session` 外层设置临时 `XDG_*`**：只给 Python 子进程设置会让总线上激活的
-   `dconf-service` 继承真实环境并写入真实 dconf；旧项目首次调试曾误改真实 `enabled-extensions`。
-   测试前后要校验真实 `~/.config/dconf/user` 哈希与真实 `enabled-extensions` 未变化。
+3. **隔离测试必须在 `dbus-run-session` 外层设置临时 `XDG_*`，且 `gsettings`/`dconf` 只能在隔离 session 内执行**：
+   只给 Python 子进程设置会让总线上激活的 `dconf-service` 继承真实环境并写入真实 dconf；旧项目首次调试曾误改真实
+   `enabled-extensions`。**2026-12-30 clip-kit 扩展虚拟输入 spike 再次踩中该坑**：在 `dbus-run-session` 外执行
+   `gsettings set org.gnome.shell enabled-extensions ...`，即使脚本已导出临时 `XDG_CONFIG_HOME`，客户端仍通过真实
+   session bus 写入真实 dconf，覆盖了用户全部扩展启用列表；随后已恢复，但属于严重事故。
+   任何 GNOME 相关测试/spike 前后必须校验真实 `~/.config/dconf/user` 哈希与真实 `enabled-extensions` 未变化；
+   无法验证隔离时禁止运行，误改后必须立即恢复并向用户报告。
 4. **隔离 headless Shell 夹具**：`dbus-run-session` + 临时 XDG + `gnome-shell --wayland --headless
    --virtual-monitor 1280x800`；从日志解析隔离 Xwayland 显示号与临时 `.mutter-Xwaylandauth.*`；
    文本用 `xsel`、图片用 Gtk4 X11 客户端注入/读取；临时数据目录放测试驱动扩展（不进入仓库）调用

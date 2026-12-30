@@ -1,6 +1,6 @@
 # 70-security: 隐私、边界校验与失败隔离
 
-Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-model.md)、[11-runtime-core.md](11-runtime-core.md)、[12-gnome-integration.md](12-gnome-integration.md)
+Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-model.md)、[11-runtime-core.md](11-runtime-core.md)、[12-gnome-integration.md](12-gnome-integration.md)、[31-auto-paste.md](31-auto-paste.md)
 
 ## 1. Threat model 与数据分级
 
@@ -17,6 +17,8 @@ Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-m
 | 同一 UID 的恶意进程调用 D-Bus | 校验所有参数与路径；不信任 payload；session bus 同用户视为边界；不接受任意路径 |
 | 密码管理器内容被记录 | 检测 `x-kde-passwordManagerHint` 等提示 MIME 时跳过捕获（未知提示记 debug 元信息，不记内容） |
 | 意外执行外部剪贴板工具 | 生产代码禁止调用 `wl-copy`/`wl-paste`；测试加 PATH stub 断言未调用 |
+| 自动粘贴向错误窗口注入 | 仅向记录且经存活/非面板/未最小化/当前焦点严格匹配校验的先前目标窗口注入；任何不满足/外部剪贴板变化/disable/异常即取消且零按键；可 `auto-paste=false` 完全关闭 |
+| 输入注入被滥用为文本/按键合成 | 仅注入用户配置的粘贴快捷键（modifier/ASCII 字母数字/Insert allowlist），不使用剪贴板内容作为按键输入，不逐字符合成文本，不引入 root/uinput/ydotool/portal；虚拟设备惰性创建、disable 丢弃引用 |
 
 非目标（M0）：磁盘加密、屏幕锁定时暂停捕获（GNOME 锁定会话结束/可后续加）、防同 UID 恶意软件读取本地数据文件、
 远程攻击面（无网络/无监听 TCP）。
@@ -26,7 +28,8 @@ Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-m
 - 允许记录：事件名、kind（text/image）、字符数/字节数、条目 id、耗时、结果枚举、扩展在线状态、协议版本号、
   spool basename（不含原文）、错误类别。
 - 禁止记录：文本原文、文本片段、查询字符串、图片字节/哈希以外的内容派生信息（hash 可记录为短前缀用于去重调试？M0 不记录）、
-  spool 文件内容、系统剪贴板内容。
+  spool 文件内容、系统剪贴板内容、窗口标题（可能含用户内容）、原始异常消息；自动粘贴只记录事件名、
+  `write_id`、`ok` 与枚举 `reason`。
 - `Content`、`Item` 不派生默认 `Debug`；手写 `Debug` 脱敏实现并加单测（断言输出不含原文标记）。
 - `tracing` 过滤：默认 `info`；`zbus`/`trace` 内部模块 `warn`；不得因 debug 日志开启而输出内容（代码中根本没有内容格式化点）。
 
@@ -41,7 +44,7 @@ Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-m
 | 历史操作 id | 不存在返回操作失败（UI toast），不 panic |
 | CLI 参数 | 仅已知子命令；未知参数打印用法并退出 2 |
 | SQLite schema | 未知 `user_version` 拒绝启动（不降级/覆盖数据） |
-| 扩展 schema/设置 | 仅使用预期 key；不执行外部命令 |
+| 扩展 schema/设置 | 仅使用预期 key（`toggle-panel`、`auto-paste`、`default-paste-keybinding`、`paste-keybindings`）；accelerator 按允许的 modifier/ASCII 字母数字/Insert 解析，非法/空值拒绝注入；不执行外部命令 |
 
 ## 4. 文件与资源权限
 
@@ -60,11 +63,14 @@ Status: stable v1 · Owner: clip-kit · Depends on: [10-data-model.md](10-data-m
 
 ## 6. 测试要求（摘要，详见 72）
 
-- 标记文本 `SECRET_MARKER_...` 经捕获/过滤/写回路径后，断言 stdout/stderr/日志/错误消息不含标记。
+- 标记文本 `SECRET_MARKER_...` 经捕获/过滤/写回/自动粘贴取消路径后，断言 stdout/stderr/日志/错误消息不含标记。
+- 自动粘贴日志断言仅含 `auto_paste`/`write_id`/`ok`/`reason`，不含剪贴板内容或窗口标题；`auto-paste=false` 不创建虚拟设备/不恢复焦点/不注入。
 - `Content` `Debug` 脱敏单测；超限/畸形/解压炸弹图片拒绝单测；spool 路径穿越/symlink 拒绝单测。
 - PATH 中放置 fail 的 `wl-copy`/`wl-paste` stub，运行核心/集成测试确认生产路径不调用。
-- 隔离 headless GNOME 测试必须在 `dbus-run-session` 外层导出临时 XDG 变量，并在测试前后断言真实 dconf 哈希与
-  `enabled-extensions` 不变（spike 教训）。
+- 隔离 headless GNOME 测试必须在 `dbus-run-session` 外层导出临时 XDG 变量，`gsettings`/`dconf` 操作只能在隔离 session
+  内执行并在测试前后断言真实 dconf 哈希与 `enabled-extensions` 不变（spike 与 2026-12-30 事故教训）。
+- **任何测试、spike 或临时脚本不得修改真实用户会话的 GNOME 配置**（尤其 `org.gnome.shell enabled-extensions`/`disabled-extensions`）。
+  在 `dbus-run-session` 外运行 `gsettings set` 仍会命中真实 dconf-service；误改属于严重事故，必须立即恢复并向用户报告。
 
 ## 7. 跨引用
 

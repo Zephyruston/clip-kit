@@ -7,18 +7,20 @@
 <!-- PROJECT_CUSTOMIZATION_START -->
 - 技术栈：Rust 2024 + GPUI（`gpui 0.3` / `gpui_platform 0.3`）、GNOME Shell 51 扩展（GJS）、
   SQLite（rusqlite bundled）、zbus / session D-Bus、私有 runtime spool。
-- 形态：GNOME Wayland 剪贴板历史应用（GPUI 面板 + 轻量 `clip-kit@local` 扩展）；Phase 0–5 实现已完成，
-  M0 全部模块（MOD-001~MOD-004）已由用户验收为 verified；M1 保持 draft。
+-   形态：GNOME Wayland 剪贴板历史应用（GPUI 面板 + 轻量 `clip-kit@local` 扩展）；Phase 0–5 实现已完成，
+  M0 全部模块（MOD-001~MOD-004）与 Post-M0 增量 MOD-005 自动粘贴（`docs/specs/31-auto-paste.md`）均已由用户验收为 verified；
+  M1 保持 draft。
 - 禁止事项：不得将真实剪贴板内容、凭据或本地用户数据写入仓库或日志；生产代码不得调用 `wl-copy`/`wl-paste`，
   历史捕获与系统剪贴板写回只走 GNOME 扩展（面板搜索框文本编辑快捷键口径见 `docs/specs/99-key-decisions.md` D15）；
-  不修改旧 `clip-board` 扩展/配置/数据；M0 不安装 D-Bus activation service（见 `docs/specs/12-gnome-integration.md §6`）。
+  不修改旧 `clip-board` 扩展/配置/数据；M0 不安装 D-Bus activation service（见 `docs/specs/12-gnome-integration.md §6`）；
+  **禁止在真实用户 GNOME 会话中运行会修改全局 gsettings/dconf/enabled-extensions 的测试或 spike**（见下文「GNOME 会话隔离红线」）。
 <!-- PROJECT_CUSTOMIZATION_END -->
 
 ## 项目基线
 
 - 名称：`clip-kit`
 - 目标：基于 GPUI 的 GNOME Wayland 剪贴板历史桌面应用。
-- 形态：本地桌面应用（GPUI 面板 + GNOME Shell 扩展）；M0 功能已实现并全部验收为 verified，M1 保持 draft。
+- 形态：本地桌面应用（GPUI 面板 + GNOME Shell 扩展）；M0 功能与 Post-M0 MOD-005 自动粘贴均已验收为 verified；M1 保持 draft。
 - 默认栈：Rust 2024、GPUI（`gpui`）。
 - 入口：`src/main.rs`；可测试逻辑放在 `src/lib.rs` 及其模块中，集成测试位于 `tests/`。
 
@@ -29,6 +31,20 @@
 3. 新增重要 crate、替换框架或改变架构边界时，在 `docs/adr/` 添加 ADR。
 4. 优先复用现有配置、错误类型、tracing 和测试模式，不平行引入第二套机制。
 5. 修改后更新受影响的文档和 AI 上下文，不留下刻意失败但未说明的测试。
+
+## GNOME 会话隔离红线（最高优先级）
+
+- 任何涉及 GNOME Shell、扩展、`gsettings`、`dconf` 的测试、spike 或临时验证脚本，必须完全隔离真实会话：
+  在启动 `dbus-run-session` **外层**导出临时 `XDG_RUNTIME_DIR`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_CACHE_HOME`，
+  再从该 session 内启动 headless `gnome-shell` 并执行 `gsettings`/`dconf` 命令。
+- **禁止在真实用户会话（包括 `dbus-run-session` 外层）执行 `gsettings set`、`dconf write` 或其他会修改全局 GNOME 配置的操作**，
+  尤其是 `org.gnome.shell enabled-extensions` / `disabled-extensions`。在 `dbus-run-session` 外运行 `gsettings set`
+  仍会通过真实 session bus 命中真实 `dconf-service`，即使设置了临时 `XDG_CONFIG_HOME` 也不例外；这会直接停用用户全部扩展，属于严重事故。
+- 运行隔离实验前必须记录真实 `~/.config/dconf/user` 哈希与 `gsettings get org.gnome.shell enabled-extensions`，
+  结束后再次校验两者未变化；无法验证隔离或无法保证不改真实配置时，不得运行实验，先修好隔离夹具。
+- 若误改真实配置：立即恢复用户原有扩展/设置，向用户明确报告事故和恢复内容，停止后续实验；不得隐瞒、不得继续运行。
+- 参考事故记录与正确夹具：`docs/research/study-legacy-clip-board.md §3.3`、`docs/specs/72-testing-strategy.md §1/§4`、
+  `docs/specs/70-security.md §6`、`scripts/test-gnome-isolated.sh`。
 
 ## Agent Skills 与规格流程
 

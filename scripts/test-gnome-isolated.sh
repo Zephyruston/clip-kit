@@ -7,7 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
-for tool in dbus-run-session gnome-shell glib-compile-schemas gsettings python3 cargo xsel zenity; do
+for tool in dbus-run-session gnome-shell glib-compile-schemas gsettings gjs python3 cargo xsel zenity; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "missing required tool: $tool" >&2
         exit 1
@@ -67,6 +67,9 @@ EOF
 done
 
 cd -- "$REPO_ROOT"
+echo "[isolated] running pure auto-paste accelerator/keybinding tests..."
+gjs -m scripts/test_autopaste.js >"$TMP/autopaste-unit.log"
+cat "$TMP/autopaste-unit.log"
 echo "[isolated] building test targets and GPUI probe example..."
 cargo test --locked --test gnome_bridge --no-run >/dev/null
 cargo build --locked --bin clip-kit >/dev/null

@@ -1,6 +1,6 @@
 # 99-key-decisions: 关键决策与理由
 
-Status: stable v1 · Owner: clip-kit · Last updated: 2026-12-25
+Status: stable v1 · Owner: clip-kit · Last updated: 2026-12-30
 
 | ID | 决策 | 备选方案 | 理由 | 生效规格 |
 | -- | ---- | -------- | ---- | -------- |
@@ -10,7 +10,7 @@ Status: stable v1 · Owner: clip-kit · Last updated: 2026-12-25
 | D4 | 存储 `$XDG_DATA_HOME/clip-kit/`（SQLite WAL + 图片/缩略图文件），不迁移旧 `clip-board` 数据 | 复用旧 `~/.local/share/clip-board`；纯 SQLite 存 blob | 隔离新旧应用互不影响；图片文件便于 GPUI/缩略图加载与清理；旧数据无用户要求迁移 | 11 |
 | D5 | 原生 Wayland GPUI 面板，`QuitMode::Explicit` 常驻 + 按需开/关窗口；失焦 debounce 200ms；关闭时清理 handle | 常驻隐藏窗口 + minimize/activate；强制 X11 | spike 证明原生 Wayland 可透明无边框/CJK/IME；GPUI 无公开 `set_visible`；按需开窗 160–330ms 可接受；debounce 防止瞬态 inactive 误关 | 30、research spike-gpui |
 | D6 | 面板位置：扩展 `move_frame` 居中到焦点显示器，失败由 GNOME 默认居中 | 鼠标附近；主屏固定；不定位 | 焦点屏居中稳定、多屏友好；spike 证明 `move_frame` 对 Wayland 窗口生效；鼠标附近在 GNOME 缺失 layer-shell 下无必要 | 12、30 |
-| D7 | 选中条目 = 写回剪贴板 + 关闭面板，用户手动 `Ctrl+V`；不自动粘贴 | ydotool/uinput 自动粘贴 | Wayland 输入注入需要额外权限与 root 配置；旧版已验证手动粘贴语义；保持简单安全 | 00、30 |
+| D7 | 选中条目 = 写回剪贴板 + 关闭面板；M0 为手动 `Ctrl+V`，D20 起默认尝试自动粘贴（可关闭/取消回退手动） | ydotool/uinput 自动粘贴 | M0 阶段 Wayland 输入注入需要额外权限与 root 配置，旧版已验证手动粘贴语义；D20 改用扩展内 Clutter 虚拟键盘后修订本决策中“不做自动粘贴”的部分 | 00、30 |
 | D8 | 自写回抑制：app `WriteGuard(write_id, hash, 3s)` + 扩展 `pending_write` hint（mime/size/3s） | 只靠 3s hash；扩展直接丢弃下一个 owner-changed | 精确匹配 write_id+hint 减少误抑制外部复制，同时保留 hash 兜底；避免写回产生重复/重排 | 10、12、30 |
 | D9 | 单实例用 session D-Bus bus name `org.clipkit.ClipKit`；CLI `clip-kit toggle` 走 D-Bus | Unix socket 文件锁 | D-Bus 自带 owner 机制、无残留 socket；扩展热键可直接调 D-Bus；测试易用 | 11、12 |
 | D10 | 本地安装脚本 + `~/.local/share/gnome-shell/extensions/clip-kit@local`；首次需注销重登；不处理 extensions.gnome.org | 应用内自动安装；上架市场 | 用户选择本地脚本；GNOME 45+ 本地扩展首次加载必须重登；保持范围可控 | 12 |
@@ -23,6 +23,7 @@ Status: stable v1 · Owner: clip-kit · Last updated: 2026-12-25
 | D17 | 清空作用域跟随当前过滤区（全部/文本/图片）且仍只清未置顶项、忽略搜索关键词；多选删除用 `Ctrl+点击`/`Shift+点击` + `Del`，`Esc` 先取消多选 | 清空全部未置顶（旧行为）；清空当前搜索结果；独立多选模式/键盘逐条勾选 | 用户明确要求按文本区/图片区/全部区分清空范围并增加多选删除；保留“置顶项不误删”的安全规则和“搜索词不改变清空范围”的可预测性；修饰键多选贴合桌面列表习惯且不引入额外模式或按钮；批量删除用单事务 `DeleteMany` 保证原子性 | 11 §5、30 §3/§5 |
 | D18 | 系统托盘图标由自有 GNOME 扩展在顶栏添加原生 `PanelMenu.Button` 指示器（左键调用现有 `Toggle`） | App 侧实现 StatusNotifierItem/AppIndicator 协议供第三方托盘扩展显示；传统 legacy tray | 项目已强制安装 `clip-kit@local` 扩展，原生指示器不额外依赖托盘扩展、无需新增 D-Bus 对象；左键复用 `_callAppToggle()`，与 `Super+V` 的 `NO_AUTO_START`/失败通知语义一致 | 12 §2/§3.6、README |
 | D19 | 分发以 `x86_64-unknown-linux-gnu` tar.xz 归档 + 用户态安装脚本（`scripts/install-gnome.sh`）为主；cargo-dist 负责生成 Release 归档、校验和与 `release.yml`；RPM 作为后续意见保留 | 现在提供 `.deb` / `.rpm`；RPM + COPR/官方仓库 | 应用仅支持 GNOME Wayland 且必须按用户安装 GNOME Shell 扩展；tar.xz + 脚本无需 root、无发行版仓库维护成本，脚本统一处理扩展/schema/desktop/icon/autostart；RPM 后续可评估（可安装扩展文件但启用仍需用户侧 `gnome-extensions enable clip-kit@local`，且与 GNOME Shell 51 耦合，优先 COPR） | README、`dist-workspace.toml` |
+| D20 | 自动粘贴作为可配置扩展能力（`auto-paste`，默认开启、可关闭）：扩展在 `SetClipboard` 成功后记录先前非面板焦点窗口，恢复并确认焦点仍是该目标后，用 Clutter `VirtualInputDevice.notify_key` + evdev keycode 注入粘贴快捷键（按 `WM_CLASS` 配置，默认 `<Control>v`，终端可配 `<Shift><Control>v`）；焦点不匹配/目标失效/快捷键解析失败/待粘贴期间剪贴板被外部改写时取消并回退手动 `Ctrl+V`；不逐字合成文本、不引入 ydotool/uinput/portal | 逐字符虚拟键盘输入；AT-SPI `EditableText.InsertText`；RemoteDesktop portal/libei；ydotool/uinput；继续只做手动粘贴 | 真实会话探针已验证 GNOME Shell 51 扩展内虚拟键盘可向焦点输入框注入 `Ctrl+V`；macOS/Windows 主流剪贴板工具同样是“剪贴板 + 粘贴快捷键”，系统不提供跨应用直接写光标位置的通用 API；按 `WM_CLASS` 兼容终端；焦点校验与取消避免误粘贴；不新增 D-Bus 协议/App 改动 | 31-auto-paste、10、12、30、70、72；修订 D7 中“不做自动粘贴”的部分 |
 
 ## 反向引用
 

@@ -6,5 +6,20 @@
       <summary>Clip-Kit panel shortcut</summary>
       <description>Keyboard shortcut that toggles the clip-kit panel.</description>
     </key>
+    <key name="auto-paste" type="b">
+      <default>true</default>
+      <summary>Automatically paste after writing back to the clipboard</summary>
+      <description>When enabled, selecting an item restores the previously focused window, verifies focus is still on that target, and sends the configured paste shortcut with a Clutter virtual keyboard. When disabled, behavior matches manual Ctrl+V paste.</description>
+    </key>
+    <key name="default-paste-keybinding" type="s">
+      <default>'&lt;Control&gt;v'</default>
+      <summary>Default paste shortcut accelerator</summary>
+      <description>Accelerator used for windows that do not match paste-keybindings. Format uses modifier aliases such as &lt;Control&gt;, &lt;Shift&gt;, &lt;Alt&gt;, &lt;Super&gt; plus a single ASCII letter/digit or Insert.</description>
+    </key>
+    <key name="paste-keybindings" type="as">
+      <default>['kitty|&lt;Shift&gt;&lt;Control&gt;v', 'Alacritty|&lt;Shift&gt;&lt;Control&gt;v', 'org.gnome.Terminal|&lt;Shift&gt;&lt;Control&gt;v', 'org.gnome.Ptyxis|&lt;Shift&gt;&lt;Control&gt;v', 'xterm|&lt;Shift&gt;&lt;Insert&gt;']</default>
+      <summary>Per-application paste shortcuts</summary>
+      <description>Each entry is WM_CLASS|accelerator. Matching is case-insensitive against the window class or instance; unknown windows use default-paste-keybinding.</description>
+    </key>
   </schema>
 </schemalist>

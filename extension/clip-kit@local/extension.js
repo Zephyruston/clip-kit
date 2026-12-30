@@ -22,6 +22,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 
+import {buildKeySequence, resolvePasteAccelerator} from './autopaste.js';
+
 const APP_BUS_NAME = 'org.clipkit.ClipKit';
 const APP_OBJECT_PATH = '/org/clipkit/ClipKit';
 const APP_INTERFACE = 'org.clipkit.ClipKit';
@@ -41,6 +43,9 @@ const SELF_WRITE_WINDOW_MS = 3000;
 const TOGGLE_TIMEOUT_MS = 2000;
 const CAPTURE_CALL_TIMEOUT_MS = 5000;
 const KEYBINDING_NAME = 'toggle-panel';
+const AUTO_PASTE_START_DELAY_MS = 30;
+const AUTO_PASTE_FOCUS_TIMEOUT_MS = 300;
+const AUTO_PASTE_STABILIZE_MS = 120;
 
 // Linux generic open(2) flags; GJS does not expose the O_* constants.
 const LINUX_O_RDONLY = 0;
@@ -89,6 +94,10 @@ export default class ClipKitExtension extends Extension {
         this._settings = null;
         this._keybindingRegistered = false;
         this._pendingWrite = null;
+        this._lastFocusTarget = null;
+        this._pendingPaste = null;
+        this._pasteGeneration = 0;
+        this._virtualKeyboard = null;
         this._indicator = null;
         this._spoolCancellable = new Gio.Cancellable();
         this._requests = new Set();
@@ -117,6 +126,10 @@ export default class ClipKitExtension extends Extension {
         this._enabled = false;
         this._captureGen++;
         this._pendingWrite = null;
+        this._cancelAutoPaste('disabled');
+        this._pendingPaste = null;
+        this._virtualKeyboard = null;
+        this._lastFocusTarget = null;
         if (this._requests) {
             for (const request of [...this._requests]) {
                 if (request.done)
@@ -282,9 +295,15 @@ export default class ClipKitExtension extends Extension {
     _setupFocusTracking() {
         try {
             this._focusSignalId = global.display.connect('notify::focus-window', () => {
-                this._updateFocusMonitor();
+                try {
+                    this._updateFocusMonitor();
+                    this._updateFocusTarget();
+                    this._onPendingFocusChanged();
+                } catch (_e) {
+                }
             });
             this._updateFocusMonitor();
+            this._updateFocusTarget();
         } catch (e) {
             console.debug(`[clip-kit] focus tracking failed: ${String(e.code ?? 'error')}`);
             this._focusSignalId = 0;
@@ -309,6 +328,440 @@ export default class ClipKitExtension extends Extension {
                 this._lastFocusMonitor = index;
         } catch (_e) {
         }
+    }
+
+    _wmClassOf(win) {
+        try {
+            const value = win?.get_wm_class?.();
+            return typeof value === 'string' ? value : '';
+        } catch (_e) {
+            return '';
+        }
+    }
+
+    _wmInstanceOf(win) {
+        try {
+            const value = win?.get_wm_class_instance?.();
+            return typeof value === 'string' ? value : '';
+        } catch (_e) {
+            return '';
+        }
+    }
+
+    _windowId(win) {
+        try {
+            if (typeof win?.get_id === 'function') {
+                const id = win.get_id();
+                if (typeof id === 'number' && Number.isFinite(id))
+                    return id;
+            }
+        } catch (_e) {
+        }
+        try {
+            if (typeof win?.id === 'number' && Number.isFinite(win.id))
+                return win.id;
+        } catch (_e) {
+        }
+        return null;
+    }
+
+    _isPanelWindow(win) {
+        if (!win)
+            return false;
+        return this._wmClassOf(win) === APP_ID || this._wmInstanceOf(win) === APP_ID;
+    }
+
+    _isTrackableWindow(win) {
+        if (!win || this._isPanelWindow(win))
+            return false;
+        try {
+            const type = win.get_window_type?.();
+            if (typeof type === 'number') {
+                const allowed = [
+                    Meta.WindowType.NORMAL,
+                    Meta.WindowType.DIALOG,
+                    Meta.WindowType.MODAL_DIALOG,
+                    Meta.WindowType.UTILITY,
+                ].filter(value => typeof value === 'number');
+                if (allowed.length > 0 && !allowed.includes(type))
+                    return false;
+            }
+        } catch (_e) {
+        }
+        return true;
+    }
+
+    _makeFocusTarget(win) {
+        return {
+            win,
+            id: this._windowId(win),
+            wmClass: this._wmClassOf(win),
+            wmInstance: this._wmInstanceOf(win),
+        };
+    }
+
+    _updateFocusTarget() {
+        try {
+            const win = global.display.focus_window;
+            if (!this._isTrackableWindow(win))
+                return;
+            this._lastFocusTarget = this._makeFocusTarget(win);
+        } catch (_e) {
+        }
+    }
+
+    _sameWindow(a, b) {
+        if (!a || !b)
+            return false;
+        if (a === b)
+            return true;
+        const idA = this._windowId(a);
+        const idB = this._windowId(b);
+        return idA !== null && idB !== null && idA === idB;
+    }
+
+    _findLiveTargetWindow(target) {
+        if (!target)
+            return null;
+        let actors = [];
+        try {
+            actors = global.get_window_actors();
+        } catch (_e) {
+            return null;
+        }
+        for (const actor of actors) {
+            let win = null;
+            try {
+                win = actor.meta_window ?? actor.get_meta_window?.();
+            } catch (_e) {
+                continue;
+            }
+            if (!win)
+                continue;
+            let matches = win === target.win
+                || (target.id !== null && target.id !== undefined
+                    && this._windowId(win) === target.id);
+            if (!matches)
+                continue;
+            if (this._isPanelWindow(win))
+                continue;
+            if (target.wmClass) {
+                const currentClass = this._wmClassOf(win);
+                if (currentClass && currentClass.toLowerCase() !== target.wmClass.toLowerCase())
+                    matches = false;
+            }
+            if (matches && target.wmInstance) {
+                const currentInstance = this._wmInstanceOf(win);
+                if (currentInstance
+                    && currentInstance.toLowerCase() !== target.wmInstance.toLowerCase())
+                    matches = false;
+            }
+            if (matches)
+                return win;
+        }
+        return null;
+    }
+
+    _isMinimized(win) {
+        try {
+            if (typeof win?.get_minimized === 'function')
+                return Boolean(win.get_minimized());
+        } catch (_e) {
+        }
+        try {
+            return Boolean(win?.minimized);
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _isAutoPasteEnabled() {
+        try {
+            return Boolean(this._settings?.get_boolean('auto-paste'));
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _logAutoPaste(writeId, ok, reason) {
+        console.log(`[clip-kit] auto_paste write_id=${writeId} ok=${ok} reason=${reason}`);
+    }
+
+    _clearPendingTimers(pending) {
+        if (!pending || !pending.timers)
+            return;
+        for (const id of pending.timers) {
+            try {
+                GLib.source_remove(id);
+            } catch (_e) {
+            }
+        }
+        pending.timers.length = 0;
+    }
+
+    _removePendingTimer(pending, id) {
+        if (!pending || !pending.timers)
+            return;
+        const index = pending.timers.indexOf(id);
+        if (index >= 0)
+            pending.timers.splice(index, 1);
+    }
+
+    _addPendingTimer(pending, delayMs, callback) {
+        let timerId = 0;
+        timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._removePendingTimer(pending, timerId);
+            if (!this._isPendingActive(pending))
+                return GLib.SOURCE_REMOVE;
+            try {
+                callback();
+            } catch (_e) {
+                this._completeAutoPaste(pending, false, 'inject_failed');
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+        pending.timers.push(timerId);
+        return timerId;
+    }
+
+    _isPendingActive(pending) {
+        return Boolean(this._enabled)
+            && Boolean(pending)
+            && !pending.cancelled
+            && this._pendingPaste === pending
+            && pending.generation === this._pasteGeneration;
+    }
+
+    _completeAutoPaste(pending, ok, reason) {
+        if (!pending)
+            return;
+        if (this._pendingPaste === pending)
+            this._pendingPaste = null;
+        if (pending.cancelled)
+            return;
+        pending.cancelled = true;
+        this._clearPendingTimers(pending);
+        this._logAutoPaste(pending.writeId, ok, reason);
+        if (!ok)
+            this._pasteGeneration++;
+    }
+
+    _cancelAutoPaste(reason) {
+        const pending = this._pendingPaste;
+        if (!pending)
+            return;
+        this._completeAutoPaste(pending, false, reason);
+    }
+
+    _pendingOwnerChanged() {
+        const pending = this._pendingPaste;
+        if (!pending || pending.cancelled)
+            return;
+        pending.ownerChanges++;
+        if (pending.ownerChanges > 1) {
+            this._cancelAutoPaste('clipboard_changed');
+            return;
+        }
+        const expected = this._pendingWrite;
+        if (!expected || Date.now() > expected.deadlineMs)
+            this._cancelAutoPaste('clipboard_changed');
+    }
+
+    _scheduleAutoPaste(writeId) {
+        if (!this._enabled)
+            return;
+        if (!this._isAutoPasteEnabled())
+            return;
+        const target = this._lastFocusTarget;
+        if (!target) {
+            this._logAutoPaste(writeId, false, 'no_target');
+            return;
+        }
+        const live = this._findLiveTargetWindow(target);
+        if (!live || this._isPanelWindow(live)) {
+            this._logAutoPaste(writeId, false, 'no_target');
+            return;
+        }
+        if (this._isMinimized(live)) {
+            this._logAutoPaste(writeId, false, 'target_minimized');
+            return;
+        }
+        this._cancelAutoPaste('superseded');
+        const generation = ++this._pasteGeneration;
+        const pending = {
+            writeId,
+            generation,
+            target: {...target, win: live},
+            timers: [],
+            cancelled: false,
+            stage: 'scheduled',
+            ownerChanges: 0,
+            selfWriteConfirmed: false,
+        };
+        this._pendingPaste = pending;
+        this._addPendingTimer(pending, AUTO_PASTE_START_DELAY_MS, () => {
+            this._beginAutoPaste(pending);
+        });
+    }
+
+    _beginAutoPaste(pending) {
+        if (!this._isPendingActive(pending))
+            return;
+        if (!this._isAutoPasteEnabled()) {
+            this._completeAutoPaste(pending, false, 'disabled');
+            return;
+        }
+        const live = this._findLiveTargetWindow(pending.target);
+        if (!live || this._isPanelWindow(live)) {
+            this._completeAutoPaste(pending, false, 'no_target');
+            return;
+        }
+        if (this._isMinimized(live)) {
+            this._completeAutoPaste(pending, false, 'target_minimized');
+            return;
+        }
+        pending.target.win = live;
+        pending.stage = 'waiting_focus';
+        if (this._sameWindow(global.display.focus_window, live)) {
+            this._confirmAutoPasteFocus(pending);
+            return;
+        }
+        try {
+            try {
+                global.stage.set_key_focus(null);
+            } catch (_e) {
+            }
+            if (typeof Main.activateWindow === 'function')
+                Main.activateWindow(live);
+            else
+                live.activate(global.get_current_time());
+        } catch (_e) {
+            this._completeAutoPaste(pending, false, 'focus_mismatch');
+            return;
+        }
+        this._addPendingTimer(pending, AUTO_PASTE_FOCUS_TIMEOUT_MS, () => {
+            if (pending.stage === 'waiting_focus')
+                this._completeAutoPaste(pending, false, 'focus_mismatch');
+        });
+    }
+
+    _confirmAutoPasteFocus(pending) {
+        if (!this._isPendingActive(pending) || pending.stage !== 'waiting_focus')
+            return;
+        pending.stage = 'stabilizing';
+        this._addPendingTimer(pending, AUTO_PASTE_STABILIZE_MS, () => {
+            this._finishAutoPaste(pending);
+        });
+    }
+
+    _onPendingFocusChanged() {
+        const pending = this._pendingPaste;
+        if (!pending || pending.cancelled)
+            return;
+        if (pending.stage !== 'waiting_focus' && pending.stage !== 'stabilizing')
+            return;
+        const focus = global.display.focus_window;
+        if (!focus)
+            return;
+        if (this._sameWindow(focus, pending.target.win)) {
+            if (pending.stage === 'waiting_focus')
+                this._confirmAutoPasteFocus(pending);
+            return;
+        }
+        this._completeAutoPaste(pending, false, 'focus_mismatch');
+    }
+
+    _ensureVirtualKeyboard() {
+        if (this._virtualKeyboard)
+            return this._virtualKeyboard;
+        try {
+            const backend = global.stage?.context?.get_backend?.();
+            const seat = backend?.get_default_seat?.();
+            if (!seat || typeof seat.create_virtual_device !== 'function')
+                return null;
+            const device = seat.create_virtual_device(
+                Clutter.InputDeviceType.KEYBOARD_DEVICE,
+            );
+            if (!device || typeof device.notify_key !== 'function')
+                return null;
+            this._virtualKeyboard = device;
+            return device;
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    _finishAutoPaste(pending) {
+        if (!this._isPendingActive(pending) || pending.stage !== 'stabilizing')
+            return;
+        if (!this._isAutoPasteEnabled()) {
+            this._completeAutoPaste(pending, false, 'disabled');
+            return;
+        }
+        const live = this._findLiveTargetWindow(pending.target);
+        if (!live || this._isPanelWindow(live)) {
+            this._completeAutoPaste(pending, false, 'no_target');
+            return;
+        }
+        if (this._isMinimized(live)) {
+            this._completeAutoPaste(pending, false, 'target_minimized');
+            return;
+        }
+        pending.target.win = live;
+        if (!this._sameWindow(global.display.focus_window, live)) {
+            this._completeAutoPaste(pending, false, 'focus_mismatch');
+            return;
+        }
+        let accelerator = '';
+        try {
+            const defaultAccelerator = this._settings.get_string('default-paste-keybinding');
+            const bindings = this._settings.get_strv('paste-keybindings');
+            accelerator = resolvePasteAccelerator(
+                bindings,
+                this._wmClassOf(live) || pending.target.wmClass,
+                this._wmInstanceOf(live) || pending.target.wmInstance,
+                defaultAccelerator,
+            );
+        } catch (_e) {
+            this._completeAutoPaste(pending, false, 'invalid_shortcut');
+            return;
+        }
+        const sequence = buildKeySequence(accelerator);
+        if (!sequence) {
+            this._completeAutoPaste(pending, false, 'invalid_shortcut');
+            return;
+        }
+        const device = this._ensureVirtualKeyboard();
+        if (!device) {
+            this._completeAutoPaste(pending, false, 'device_unavailable');
+            return;
+        }
+        // Final synchronous re-check before injecting any key event.
+        if (!this._isPendingActive(pending))
+            return;
+        if (!this._isAutoPasteEnabled()) {
+            this._completeAutoPaste(pending, false, 'disabled');
+            return;
+        }
+        const focusNow = global.display.focus_window;
+        if (!this._sameWindow(focusNow, live) || this._isPanelWindow(focusNow)) {
+            this._completeAutoPaste(pending, false, 'focus_mismatch');
+            return;
+        }
+        try {
+            for (const event of sequence) {
+                device.notify_key(
+                    GLib.get_monotonic_time(),
+                    event.keycode,
+                    event.pressed ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED,
+                );
+            }
+        } catch (_e) {
+            this._virtualKeyboard = null;
+            this._completeAutoPaste(pending, false, 'inject_failed');
+            return;
+        }
+        this._completeAutoPaste(pending, true, 'injected');
     }
 
     _setupDbus() {
@@ -602,6 +1055,7 @@ export default class ClipKitExtension extends Extension {
         const gen = ++this._captureGen;
         if (this._pendingWrite && Date.now() > this._pendingWrite.deadlineMs)
             this._pendingWrite = null;
+        this._pendingOwnerChanged();
         let mimes;
         try {
             mimes = St.Clipboard.get_default().get_mimetypes(St.ClipboardType.CLIPBOARD);
@@ -657,6 +1111,14 @@ export default class ClipKitExtension extends Extension {
                             && pending.mime === sendMime && pending.size === size) {
                             hintWriteId = pending.writeId;
                             this._pendingWrite = null;
+                        }
+                        const paste = this._pendingPaste;
+                        if (paste && !paste.cancelled && paste.ownerChanges > 0) {
+                            if (hintWriteId === 0) {
+                                this._cancelAutoPaste('clipboard_changed');
+                            } else {
+                                paste.selfWriteConfirmed = true;
+                            }
                         }
                         this._writeSpoolAndSend(sendMime, owned, hintWriteId, gen);
                     } catch (e) {
@@ -765,6 +1227,7 @@ export default class ClipKitExtension extends Extension {
     }
 
     _handleSetClipboard(mime, size, spoolPath, writeId, invocation) {
+        this._cancelAutoPaste('superseded');
         const request = {
             done: false,
             invocation,
@@ -882,6 +1345,7 @@ export default class ClipKitExtension extends Extension {
                     return;
                 }
                 this._removeFile(path);
+                this._scheduleAutoPaste(writeId);
                 finish(true);
             }, fail);
         } catch (e) {
@@ -1042,6 +1506,9 @@ export default class ClipKitExtension extends Extension {
     }
 
     _handleActivatePanel(appId, center, invocation) {
+        this._cancelAutoPaste('panel_opened');
+        // Capture the previous non-panel focus target before the panel activates.
+        this._updateFocusTarget();
         const request = {
             done: false,
             invocation,

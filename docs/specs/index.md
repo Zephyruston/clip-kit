@@ -12,6 +12,7 @@
 | [11-runtime-core.md](11-runtime-core.md) | 组件设计 | 进程/线程模型、单实例与 CLI、SQLite schema/权限、worker、日志 |
 | [12-gnome-integration.md](12-gnome-integration.md) | 集成设计 | 薄 GNOME Shell 扩展职责、D-Bus、spool 交接、安装/自启/失败语义 |
 | [30-ui.md](30-ui.md) | UI 设计 | GPUI 窗口配置、布局、输入框/IME、键盘/鼠标、生命周期、性能预算 |
+| [31-auto-paste.md](31-auto-paste.md) | 功能设计 | 扩展内自动粘贴、目标窗口跟踪、焦点校验、快捷键配置与失败回退 |
 | [70-security.md](70-security.md) | 横切 | 隐私/威胁模型、日志脱敏、输入校验、文件权限、测试安全要求 |
 | [72-testing-strategy.md](72-testing-strategy.md) | 横切 | 单测/集成/隔离 headless GNOME E2E/cua-kit/真机清单/CI |
 | [90-roadmap.md](90-roadmap.md) | 路线图 | M0 范围、模块依赖、退出标准、交付验收规则；M1 draft |
@@ -31,9 +32,10 @@
 3. `11-runtime-core.md` → 进程/存储/worker。
 4. `12-gnome-integration.md` → 扩展与 spool/D-Bus/安装。
 5. `30-ui.md` → GPUI 面板交互。
-6. `70-security.md`、`72-testing-strategy.md` → 横切约束。
-7. `90-roadmap.md`、`91-impl-plan.md` → 里程碑/阶段/退出标准。
-8. `99-key-decisions.md`、ADR 与研究备忘 → 为什么。
+6. `31-auto-paste.md` → 自动粘贴与焦点校验（扩展内实现，真实会话 Demo 见交付看板）。
+7. `70-security.md`、`72-testing-strategy.md` → 横切约束。
+8. `90-roadmap.md`、`91-impl-plan.md` → 里程碑/阶段/退出标准。
+9. `99-key-decisions.md`、ADR 与研究备忘 → 为什么。
 
 ## 构建顺序图
 

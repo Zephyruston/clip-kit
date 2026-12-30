@@ -101,6 +101,10 @@ pub struct WriteGuardEntry {
   `hint_write_id: Some(write_id)`；否则带 `0`。App 仅当 `hint_write_id` 匹配活动 guard 且内容 hash 一致时抑制；
   无 hint 时按 hash + deadline 抑制。
 - 任何一方的过期记录在下次操作时清掉；队列上限 16。
+- 自动粘贴（[31-auto-paste.md](31-auto-paste.md)）在扩展 `SetClipboard` 成功后、仍使用同一 `pending_write`/`write_id`
+  的进程内链路执行：恢复并严格校验先前目标窗口焦点后注入粘贴快捷键；待粘贴期间首个匹配本次 `pending_write` 的
+  `owner-changed` 继续作为自写回 hint，后续外部 `owner-changed` 取消 pending。写回时序与协议不变，不新增 D-Bus
+  方法/字段，不改变剪贴板 owner，不产生额外捕获或历史重排；App 侧 `WriteGuard` 语义保持。
 
 ## 6. 扩展↔App D-Bus 协议（version 1）
 

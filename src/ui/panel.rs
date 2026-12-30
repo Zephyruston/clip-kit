@@ -12,8 +12,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity,
     FocusHandle, Focusable, Font, FontWeight, HighlightStyle, ListAlignment, ListState, Modifiers,
-    ObjectFit, Render, SharedString, StyledText, Subscription, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
+    ModifiersChangedEvent, ObjectFit, Render, SharedString, StyledText, Subscription, WeakEntity,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
     actions, div, img, list, prelude::*, px, relative, rgb, rgba, size, svg,
 };
 
@@ -191,6 +191,7 @@ pub struct PanelView {
     write_ids: Arc<AtomicU64>,
     font: Font,
     hovered_preview: Option<i64>,
+    pending_quick_select: Option<i64>,
     was_active: bool,
     blur_generation: u64,
     clear_arm_generation: u64,
@@ -236,6 +237,7 @@ impl PanelView {
             write_ids: deps.write_ids,
             font,
             hovered_preview: None,
+            pending_quick_select: None,
             was_active: false,
             blur_generation: 0,
             clear_arm_generation: 0,
@@ -309,6 +311,7 @@ impl PanelView {
 
     fn on_query_changed(&mut self, query: String, cx: &mut Context<Self>) {
         let started = Instant::now();
+        self.pending_quick_select = None;
         self.state.set_query(query);
         self.hovered_preview = None;
         self.reset_list();
@@ -548,6 +551,7 @@ impl PanelView {
     }
 
     fn start_write_back(&mut self, item_id: i64, cx: &mut Context<Self>) {
+        self.pending_quick_select = None;
         if self.state.write_in_flight.is_some() || self.state.item_by_id(item_id).is_none() {
             return;
         }
@@ -721,6 +725,7 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) {
         let started = Instant::now();
+        self.pending_quick_select = None;
         self.state.set_kind(kind);
         self.hovered_preview = None;
         self.reset_list();
@@ -736,6 +741,7 @@ impl PanelView {
     }
 
     fn close_panel(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
+        self.pending_quick_select = None;
         window.remove_window();
     }
 
@@ -848,6 +854,7 @@ impl PanelView {
     }
 
     fn close_action(&mut self, _: &ClosePanel, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_quick_select = None;
         if self.state.clear_multi_selection() {
             cx.notify();
         } else {
@@ -855,39 +862,62 @@ impl PanelView {
         }
     }
 
-    fn quick_select(&mut self, digit: usize, cx: &mut Context<Self>) {
+    fn quick_select(&mut self, digit: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.state.quick_select(digit) {
+            if window.modifiers().modified() {
+                // Wait until the physical modifier (usually Alt for quick
+                // select) is released before writing back, so auto-paste
+                // cannot inject Ctrl+V while Alt is still held.
+                self.pending_quick_select = Some(id);
+            } else {
+                self.pending_quick_select = None;
+                self.start_write_back(id, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.modifiers.modified() {
+            return;
+        }
+        if let Some(id) = self.pending_quick_select.take() {
             self.start_write_back(id, cx);
             cx.notify();
         }
     }
 
-    fn quick_select_1(&mut self, _: &QuickSelect1, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(1, cx);
+    fn quick_select_1(&mut self, _: &QuickSelect1, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(1, window, cx);
     }
-    fn quick_select_2(&mut self, _: &QuickSelect2, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(2, cx);
+    fn quick_select_2(&mut self, _: &QuickSelect2, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(2, window, cx);
     }
-    fn quick_select_3(&mut self, _: &QuickSelect3, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(3, cx);
+    fn quick_select_3(&mut self, _: &QuickSelect3, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(3, window, cx);
     }
-    fn quick_select_4(&mut self, _: &QuickSelect4, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(4, cx);
+    fn quick_select_4(&mut self, _: &QuickSelect4, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(4, window, cx);
     }
-    fn quick_select_5(&mut self, _: &QuickSelect5, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(5, cx);
+    fn quick_select_5(&mut self, _: &QuickSelect5, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(5, window, cx);
     }
-    fn quick_select_6(&mut self, _: &QuickSelect6, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(6, cx);
+    fn quick_select_6(&mut self, _: &QuickSelect6, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(6, window, cx);
     }
-    fn quick_select_7(&mut self, _: &QuickSelect7, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(7, cx);
+    fn quick_select_7(&mut self, _: &QuickSelect7, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(7, window, cx);
     }
-    fn quick_select_8(&mut self, _: &QuickSelect8, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(8, cx);
+    fn quick_select_8(&mut self, _: &QuickSelect8, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(8, window, cx);
     }
-    fn quick_select_9(&mut self, _: &QuickSelect9, _: &mut Window, cx: &mut Context<Self>) {
-        self.quick_select(9, cx);
+    fn quick_select_9(&mut self, _: &QuickSelect9, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_select(9, window, cx);
     }
 }
 
@@ -2040,6 +2070,7 @@ impl Render for PanelView {
         let root = div()
             .key_context("Panel")
             .track_focus(&self.focus_handle)
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_action(cx.listener(Self::move_up))
             .on_action(cx.listener(Self::move_down))
             .on_action(cx.listener(Self::move_home))
@@ -2399,6 +2430,79 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(cx.windows().is_empty());
+    }
+
+    #[gpui::test]
+    fn panel_quick_select_waits_for_modifiers_release(cx: &mut TestAppContext) {
+        let (harness, deps) = Harness::new(true);
+        let (view, cx) = open_panel(cx, deps);
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(
+                vec![text_item(8, "first", false), text_item(9, "second", false)],
+                cx,
+            );
+        });
+        draw(cx);
+
+        cx.simulate_modifiers_change(Modifiers::alt());
+        cx.simulate_keystrokes("alt-2");
+        draw(cx);
+        assert!(harness.core_rx.try_recv().is_err());
+        assert!(view.read_with(cx, |view, _| view.state.write_in_flight.is_none()));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state.selected_id()),
+            Some(9)
+        );
+
+        cx.simulate_modifiers_change(Modifiers::none());
+        cx.run_until_parked();
+        match harness.command() {
+            CoreCommand::GetContent { id, .. } => assert_eq!(id, 9),
+            _ => panic!("expected GetContent after modifiers released"),
+        }
+        assert_eq!(
+            view.read_with(cx, |view, _| view.state.write_in_flight.map(|w| w.item_id)),
+            Some(9)
+        );
+    }
+
+    #[gpui::test]
+    fn panel_other_activation_cancels_pending_quick_select(cx: &mut TestAppContext) {
+        let (harness, deps) = Harness::new(true);
+        let (view, cx) = open_panel(cx, deps);
+        view.update(cx, |view, cx| {
+            view.on_items_loaded(
+                vec![text_item(8, "first", false), text_item(9, "second", false)],
+                cx,
+            );
+        });
+        draw(cx);
+
+        cx.simulate_modifiers_change(Modifiers::alt());
+        cx.simulate_keystrokes("alt-1");
+        draw(cx);
+        assert!(harness.core_rx.try_recv().is_err());
+
+        click_center(cx, "row-9");
+        let write_id = match harness.command() {
+            CoreCommand::GetContent { id, write_id } => {
+                assert_eq!(id, 9);
+                write_id
+            }
+            _ => panic!("expected GetContent from row click"),
+        };
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.on_write_result(write_id, Ok(()), window, cx);
+            });
+        });
+
+        cx.simulate_modifiers_change(Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            harness.core_rx.try_recv().is_err(),
+            "releasing Alt must not start another write"
+        );
     }
 
     #[gpui::test]

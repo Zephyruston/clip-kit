@@ -16,11 +16,14 @@ GNOME Shell 进程（extension/clip-kit@local/）
   │       └─ 写 spool 文件 ─▶ D-Bus Capture(mime,size,path,hint) ─┐
   ├─ Main.wm.addKeybinding('toggle-panel', Super+V) ─▶ D-Bus Toggle ─┤
   ├─ 顶栏 PanelMenu 托盘指示器（icons/clip-kit-symbolic.svg）左键 ─▶ D-Bus Toggle ─┤
+  ├─ notify::focus-window ─▶ 记录最近非面板焦点目标窗口（供自动粘贴恢复/校验）      │
   ├─ D-Bus 服务 org.clipkit.ClipKit.Extension：SetClipboard / ActivatePanel / GetInfo
   │       ├─ SetClipboard：O_NOFOLLOW 打开 spool + fd 校验 + 异步分块读取 ─▶ St.Clipboard.set_content
-  │       └─ ActivatePanel：global.get_window_actors() 按 wm_class==app_id 匹配
+  │       │       └─ 成功后（auto-paste 开启且目标有效）协调自动粘贴：恢复目标焦点 →
+  │       │          校验 focus == target → Clutter 虚拟键盘 notify_key 注入粘贴快捷键
+  │       └─ ActivatePanel：激活前捕获当前非面板焦点窗口；global.get_window_actors() 按 wm_class==app_id 匹配
   │              └─ win.activate(global.get_current_time())；居中时 move_frame(true,x,y)
-  └─ 所有回调 try/catch；不记录剪贴板内容；不阻塞 Shell 主线程
+  └─ 所有回调 try/catch；不记录剪贴板内容/窗口标题；不阻塞 Shell 主线程
 ```
 
 扩展**不**负责：历史存储、搜索/过滤、面板 UI、数据展示、配置界面。
@@ -33,8 +36,9 @@ GNOME Shell 进程（extension/clip-kit@local/）
 extension/clip-kit@local/
 ├── metadata.json            # uuid=clip-kit@local, shell-version=["51"], settings-schema=org.gnome.shell.extensions.clip-kit
 ├── extension.js
+├── autopaste.js             # 纯函数：accelerator/keycode 解析与 WM_CLASS 快捷键映射（可 GJS 单测）
 ├── icons/clip-kit-symbolic.svg  # 顶栏托盘图标
-└── schemas/org.gnome.shell.extensions.clip-kit.gschema.xml  # key toggle-panel: as, default ['<Super>v']
+└── schemas/org.gnome.shell.extensions.clip-kit.gschema.xml  # toggle-panel / auto-paste / default-paste-keybinding / paste-keybindings
 ```
 
 - schema 必须位于 `schemas/` 并通过 `glib-compile-schemas --strict` 编译（spike 实测：放根目录 `getSettings()` 抛错）。
@@ -64,6 +68,10 @@ extension/clip-kit@local/
   `GLib.open(O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK)` 打开 spool，经 `/proc/self/fd/<fd>` 校验普通文件、属主与大小 → 分块读取且总字节数严格等于 size → `St.Clipboard.get_default().set_content`；
   成功后记录 `pending_write = { write_id, mime, size, deadline: now+3s }`；无论成功/失败/超时/open 或元数据校验失败都删除 spool
   文件并返回布尔；失败/取消后禁止再写剪贴板或更新 pending_write。
+- 写回成功后、返回 `true` 前，若 `auto-paste` 为真且存在有效的历史焦点目标，扩展在进程内安排自动粘贴
+  （约 30 ms 后恢复目标窗口焦点、有界等待 `focus-window == target`、约 120 ms 稳定等待后同步复核焦点并注入
+  粘贴快捷键，见 §3.7 与 [31-auto-paste.md](31-auto-paste.md)）。自动粘贴是扩展内部 best-effort 行为：
+  不新增 D-Bus 方法、不修改 `SetClipboard` 签名、不升级 `PROTOCOL_VERSION`，失败静默回退手动粘贴。
 - 禁止调用任何外部进程（`wl-copy`/`wl-paste` 等）。
 
 ### 3.4 热键与唤起
@@ -102,6 +110,35 @@ extension/clip-kit@local/
 - 指示器创建失败仅记 debug 元信息，不影响捕获/写回/热键；`disable()` 销毁指示器并清理同名旧实例，
   重复 enable 不叠加图标；enable 日志增加 `[clip-kit] tray indicator ready` 供隔离测试断言。
 - 更新扩展代码后需注销重登（GNOME Shell 会缓存已导入的扩展模块；仅 disable/enable 不会加载新代码）。
+
+### 3.7 自动粘贴与焦点校验
+
+权威规格：[31-auto-paste.md](31-auto-paste.md)。实现要点：
+
+- schema 新增三键：`auto-paste`（`b`，默认 `true`，可关闭回退 M0 手动 `Ctrl+V`）、
+  `default-paste-keybinding`（`s`，默认 `<Control>v`）、`paste-keybindings`（`as`，`WM_CLASS|accelerator`，
+  默认含 `kitty`/`Alacritty`/`org.gnome.Terminal`/`org.gnome.Ptyxis` 的 `<Shift><Control>v` 与 `xterm` 的
+  `<Shift><Insert>`）。匹配 class 或 instance 大小写不敏感；未匹配使用默认快捷键；解析失败/空值记
+  `invalid_shortcut` 并回退手动粘贴。配置由 `gsettings --schemadir <扩展>/schemas set ...` 覆盖，无配置 UI。
+- 目标窗口跟踪：`notify::focus-window` 记录非面板、非桌面/锁屏的正常窗口（`win`/稳定 id/`wm_class`/`instance`）；
+  `ActivatePanel` 在激活面板前再显式捕获一次当前非面板焦点。注入前必须下线校验目标仍存活于
+  `global.get_window_actors()`、非面板、未最小化，且当前 `focus_window` 严格等于目标；目标标题绝不写日志。
+- 协调器：待粘贴状态含 `write_id`、`generation`、`target`、定时器数组；约 30 ms 启动，未聚焦则
+  `global.stage.set_key_focus(null)` + `Main.activateWindow(target)`，有界 300 ms 等待焦点确认，约 120 ms
+  稳定等待后再次同步校验焦点与剪贴板状态，再用惰性创建的 Clutter 虚拟键盘
+  （`create_virtual_device(KEYBOARD_DEVICE)` + `notify_key(monotonic_time, evdev_keycode, PRESSED/RELEASED)`，
+  每次新时间戳）按 modifier pressed → key pressed/released → modifier reverse released 注入。仅支持
+  `<Control>/<Ctrl>/<Primary>`、`<Shift>`、`<Alt>/<Mod1>`、`<Super>/<Meta>` 与 ASCII 字母/数字/`Insert`；
+  不使用 `notify_keyval`，不逐字符合成文本，不引入 ydotool/uinput/portal。
+- 取消条件：`disable()`/重载、新 `SetClipboard` 覆盖、`ActivatePanel` 重新打开面板、目标关闭/最小化/变成
+  面板/无法激活、焦点超时或转移（`focus_mismatch`）、待粘贴期间外部 `owner-changed`（`clipboard_changed`）、
+  读取配置/快捷键解析失败（`invalid_shortcut`）、seat/设备不可用（`device_unavailable`）、注入异常
+  （`inject_failed`）。取消时保留已写回剪贴板并回退手动粘贴，绝不向错误窗口注入；`disable()` 清除全部定时器、
+  递增 generation、丢弃 pending 与虚拟设备引用（不 `run_dispose`）。
+- 自回环与日志：仍使用 `pending_write` 首匹配 `owner-changed` 走 `hint_write_id` 自写回抑制；待粘贴期间后续
+  外部 `owner-changed` 取消 pending，避免误粘贴新内容。自动粘贴只读剪贴板，不改变 owner/历史/顺序。
+  日志仅 `console.log('[clip-kit] auto_paste write_id=<n> ok=<bool> reason=<enum>')` 元信息，不含剪贴板内容、
+  窗口标题/class、搜索词或原始异常消息。
 
 ## 4. Spool 文件交接（替代大块 D-Bus payload）
 
@@ -166,7 +203,8 @@ extension/clip-kit@local/
 | 扩展与 app 协议版本不一致 | watcher 握手失败视为扩展不可用（online=false），日志 warn（仅版本号） |
 | 扩展 `Toggle` 时 app 未运行 | 扩展以 `NO_AUTO_START` 调用失败后 `Main.notify` 提示服务未运行；不自动拉起 |
 | 重复启动 `clip-kit`/`--daemon` | 检测已有实例后记录 already_running 并退出 0；`clip-kit toggle` 转发 Toggle |
-| 写回超时/失败 | 面板保持打开，toast 显示“写回失败”；不新增历史；清理 spool 与 WriteGuard |
+| 写回超时/失败 | 面板保持打开，toast 显示“写回失败”；不新增历史；清理 spool 与 WriteGuard；不建立自动粘贴 pending |
+| 自动粘贴取消（无目标/焦点不匹配/最小化/外部复制/快捷键非法/设备不可用/disable 等） | 剪贴板保留已写回内容，不注入按键，静默回退手动粘贴；仅记 `auto_paste` 枚举元信息，不影响面板关闭与历史 |
 | spool 文件缺失/大小不符/越界 | 拒绝请求，删除可疑文件，日志 warn（仅路径 basename/大小） |
 | App 崩溃/重启 | 扩展检测 bus name 恢复后重新在线；丢弃孤立 spool 文件；未完成写回不重试 |
 

@@ -6,7 +6,7 @@
 
 ```text
 复制文本/图片 ─▶ 扩展捕获 ─▶ 入库（去重 / 限额 / 缩略图）
-Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪贴板 ─▶ 手动 Ctrl+V 粘贴
+Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪贴板 ─▶ 自动粘贴（可关闭/取消回退手动 Ctrl+V）
 ```
 
 ## 功能
@@ -15,7 +15,7 @@ Super+V ─▶ GPUI 面板（搜索 / 过滤 / 选择） ─▶ 扩展写回剪�
 - `Super+V` 唤起/关闭 480×620 无边框面板，居中到当前焦点显示器，失焦自动关闭；顶栏托盘图标左键同样切换面板
 - 中文搜索（支持 fcitx5 IME）、全部/文本/图片过滤及计数、类型标签（`TXT`/`IMG`/`URL`/`MAIL`/`CMD`/`CODE`）、搜索匹配高亮
 - 键盘与鼠标导航、置顶、删除、按当前过滤区清空（全部/文本/图片）、两步清空确认、`Ctrl`/`Shift` 多选批量删除、缩略图与悬停大图自适应预览、长文本悬停展开预览
-- `Enter` / 点击行 / `Alt+1..9` 写回选中条目，写回不新增、不重排历史
+- `Enter` / 点击行 / `Alt+1..9` 写回选中条目，写回不新增、不重排历史；`auto-paste` 默认开启时扩展恢复先前焦点窗口、严格校验焦点后通过 Clutter 虚拟键盘注入粘贴快捷键直接粘贴，取消时回退手动 `Ctrl+V`
 - 扩展离线横幅与写回失败提示；单实例常驻；XDG autostart
 
 ## 环境要求
@@ -100,13 +100,17 @@ scripts/install-gnome.sh --uninstall
 
 ## 使用
 
-面板打开后直接输入关键字搜索，用 `全部` / `文本` / `图片` 过滤。选中条目会经扩展写回系统剪贴板并关闭面板，随后在目标应用按 `Ctrl+V` 粘贴。
+面板打开后直接输入关键字搜索，用 `全部` / `文本` / `图片` 过滤。选中条目会经扩展写回系统剪贴板并关闭面板；
+默认（`auto-paste=true`）扩展随后恢复先前焦点窗口并在焦点严格匹配目标时自动粘贴到该应用光标/选区位置，
+历史不新增、不重排，剪贴板仍保留所选条目。若目标缺失/关闭/最小化、焦点不匹配、快捷键无法解析、待粘贴期间
+剪贴板被外部改写、扩展被禁用或虚拟键盘不可用，则不注入按键，剪贴板保持已写回内容，可手动按 `Ctrl+V` 粘贴；
+将 `auto-paste` 设为 `false` 可完全恢复 M0 手动粘贴行为。
 
 | 操作 | 按键 / 鼠标 |
 | --- | --- |
 | 打开 / 关闭面板 | `Super+V` 或顶栏托盘图标左键；`Esc`、关闭按钮或失焦自动关闭 |
 | 移动选中 | `↑` / `↓`、`Home` / `End`、`PageUp` / `PageDown`（每次 8 项） |
-| 写回并关闭 | `Enter`、点击行、`Alt+1`…`Alt+9`（前 9 条可见结果） |
+| 写回并关闭 | `Enter`、点击行、`Alt+1`…`Alt+9`（前 9 条可见结果；`Alt` 松开后发起写回，避免自动粘贴叠加 Alt） |
 | 置顶 / 取消置顶 | `Ctrl+P` 或行内星标按钮 |
 | 删除选中条目 | `Del` 或行内 × 按钮 |
 | 多选条目 | `Ctrl+点击` 切换单条，`Shift+点击` 选择范围；`Del` 批量删除，`Esc` 先取消多选 |
@@ -133,16 +137,35 @@ clip-kit --help
 | 项 | 说明 |
 | --- | --- |
 | 全局快捷键 | 扩展 schema `org.gnome.shell.extensions.clip-kit` 的 `toggle-panel` 键（类型 `as`），默认 `['<Super>v']` |
+| 自动粘贴开关 | 同 schema `auto-paste` 键（类型 `b`），默认 `true`；设为 `false` 恢复手动 `Ctrl+V` |
+| 默认粘贴快捷键 | 同 schema `default-paste-keybinding` 键（类型 `s`），默认 `'<Control>v'`；用于未匹配 `WM_CLASS` 的窗口 |
+| 按应用粘贴快捷键 | 同 schema `paste-keybindings` 键（类型 `as`），每行 `WM_CLASS|accelerator`（class 或 instance 大小写不敏感）；默认含 `kitty`/`Alacritty`/`org.gnome.Terminal`/`org.gnome.Ptyxis` 的 `<Shift><Control>v` 与 `xterm` 的 `<Shift><Insert>` |
 | `RUST_LOG` | 覆盖 tracing 日志过滤器；默认 `info,zbus=warn,tracing=warn` |
 | `XDG_DATA_HOME` | 数据目录基准（默认 `~/.local/share`），历史数据位于 `$XDG_DATA_HOME/clip-kit/` |
 | `XDG_RUNTIME_DIR` | 运行时目录基准，spool 位于 `$XDG_RUNTIME_DIR/clip-kit/spool/`（必需） |
 | `XDG_CONFIG_HOME` | 配置目录基准（默认 `~/.config`），安装脚本在其中写入 autostart |
 
+扩展 schema 配置示例（修改后立即生效，无需重新登录；更新扩展代码后仍需注销重登）：
+
+```bash
+SCHEMA=org.gnome.shell.extensions.clip-kit
+SCHEMADIR=~/.local/share/gnome-shell/extensions/clip-kit@local/schemas
+gsettings --schemadir "$SCHEMADIR" set "$SCHEMA" auto-paste false
+gsettings --schemadir "$SCHEMADIR" set "$SCHEMA" default-paste-keybinding '<Control>v'
+gsettings --schemadir "$SCHEMADIR" set "$SCHEMA" paste-keybindings "['kitty|<Shift><Control>v', 'Alacritty|<Shift><Control>v', 'org.gnome.Terminal|<Shift><Control>v', 'org.gnome.Ptyxis|<Shift><Control>v', 'xterm|<Shift><Insert>', 'myterm|<Shift><Control>v']"
+gsettings --schemadir "$SCHEMADIR" reset "$SCHEMA" paste-keybindings
+```
+
+快捷键格式支持 `<Control>`/`<Ctrl>`/`<Primary>`、`<Shift>`、`<Alt>`/`<Mod1>`、`<Super>`/`<Meta>` 加单个 ASCII
+字母/数字或 `Insert`；其他键名/格式会被视为无效并跳过自动粘贴（回退手动粘贴）。自动粘贴只注入固定快捷键，
+不逐字符合成文本、不读取或记录剪贴板内容，也不依赖 `ydotool`/`uinput`/portal。
+
 ## 数据与隐私
 
 - 历史数据位于 `$XDG_DATA_HOME/clip-kit/`（默认 `~/.local/share/clip-kit/`），包含 `history.db` 与 `images/`；目录权限 0700、文件权限 0600
 - 捕获与写回通过一次性 spool 文件交接：`$XDG_RUNTIME_DIR/clip-kit/spool/`（0700/0600），使用后即删；启动/启用时清理超过 1 小时的残留
-- 日志只记录元信息，不包含剪贴板文本、搜索词或图片字节；`Content` 的 `Debug` 输出已脱敏
+- 日志只记录元信息，不包含剪贴板文本、搜索词、窗口标题或图片字节；`Content` 的 `Debug` 输出已脱敏；自动粘贴仅记录
+  `auto_paste`/`write_id`/`ok`/`reason` 枚举
 - 内容限制：文本 ≤ 1 MB；图片 ≤ 30 MB 且不超过 1 亿像素；带 `x-kde-passwordManagerHint` 的剪贴板内容跳过捕获
 - 数据仅保存在本机，不提供网络同步或遥测
 
@@ -167,7 +190,7 @@ make verify  # check + fmt-check + lint + test + build
 | `make verify` | `check` + `fmt-check` + `lint` + `test` + `build` |
 | `make tools` | 安装 `cargo-audit` 与 `cargo-deny` |
 | `make audit` / `make security` | 审计依赖漏洞、许可证与来源 |
-| `make test-gnome-isolated` | 隔离 headless GNOME Shell 桥接/CLI 测试（真实扩展、私有 session bus 与临时 XDG，不触碰真实会话） |
+| `make test-gnome-isolated` | 隔离 headless GNOME Shell 桥接/CLI 测试（含自动粘贴纯函数单测、真实扩展、私有 session bus 与临时 XDG，不触碰真实会话） |
 | `make test-install-gnome` | 安装脚本隔离检查（dry-run、冲突告警、幂等、卸载、真实配置零改动） |
 | `bash scripts/demo-ui-cua-kit.sh` | 用 cua-kit 驱动 GPUI 面板 Demo（隔离 XDG 数据） |
 
@@ -180,7 +203,7 @@ make verify  # check + fmt-check + lint + test + build
 ```text
 src/                       核心库与进程入口（存储、worker、D-Bus bridge、spool、内容校验、UI 状态）
 src/ui/                    GPUI 面板（状态机、输入/IME、图片缓存、渲染与窗口运行时）
-extension/clip-kit@local/  GNOME Shell 51 扩展（捕获/写回、热键、顶栏托盘图标、面板激活与居中）
+extension/clip-kit@local/  GNOME Shell 51 扩展（捕获/写回、自动粘贴与焦点校验、热键、顶栏托盘图标、面板激活与居中）
 scripts/                   安装脚本、隔离测试脚本与 cua-kit UI Demo
 examples/                  GPUI probe 窗口夹具
 tests/                     集成测试

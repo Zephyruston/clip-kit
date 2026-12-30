@@ -24,9 +24,9 @@
 
 ## 当前焦点
 
-- 当前里程碑：M0 — GNOME Wayland 垂直切片，功能对齐旧 `clip-board`，所有剪贴板读写只走 GNOME 扩展，无 `wl-copy`/`wl-paste`。
-- 当前用户可见目标：`Super+V` 唤起 GPUI 面板，捕获/搜索/过滤/置顶/删除/清空/图片预览/写回完整可用。
-- 当前工作范围：M0 验收完成——MOD-001/002/003/004 全部 verified（MOD-004 经用户 E3 接受）；M1 保持 draft，未开始实现。
+- 当前里程碑：M0 — GNOME Wayland 垂直切片，功能对齐旧 `clip-board`，所有剪贴板读写只走 GNOME 扩展，无 `wl-copy`/`wl-paste`（已完成，MOD-001~MOD-004 verified）；Post-M0 增量 MOD-005 自动粘贴已验收（verified，E5）。
+- 当前用户可见目标：`Super+V` 唤起 GPUI 面板，捕获/搜索/过滤/置顶/删除/清空/图片预览/写回完整可用；写回后默认自动粘贴并可配置/回退。
+- 当前工作范围：MOD-005 auto-paste 已由用户验收为 `verified`（E5）；M1 保持 draft，未开始实现。
 - 研究证据：`../research/spike-gpui-wayland-window.md`、`../research/spike-gnome-extension-bridge.md`。
 - 架构决策：`../adr/0002-gpui-gnome-extension-architecture.md`。
 
@@ -38,6 +38,7 @@
 | MOD-002 | gnome-extension-bridge | M0 | verified | accepted | 无 | 已完成（E2 Demo / E3 用户接受）；IMP-009 保持现状不恢复 D-Bus activation | [MOD-002](modules/MOD-002-gnome-extension-bridge.md) |
 | MOD-003 | gpui-panel-ui | M0 | verified | accepted | 无 | 已完成（E2 Demo / E3 用户接受）；2026-12-20 按设计候选 E 重绘高密度等宽 UI 并修复列表滚动/选中可见性（E4）；同日按真机复验反馈放大图片悬停预览并改为按原图比例/可用空间自适应布局（E5，`make verify` 104 tests），真实会话视觉复验已由用户确认通过（E6）；2026-12-21 按过滤区清空与 Ctrl/Shift 多选批量删除（E8，`make verify` 110 tests，真实会话验收通过） | [MOD-003](modules/MOD-003-gpui-panel-ui.md) |
 | MOD-004 | app-integration-setup | M0 | verified | accepted | 无 | 已完成（E2 真机 Demo / E3 用户接受）；2026-12-20 快捷键统一改为 `Super+V`（E4），物理热键复验已由用户确认通过（E5）；M1 保持 draft | [MOD-004](modules/MOD-004-app-integration-setup.md) |
+| MOD-005 | auto-paste | Post-M0 | verified | accepted | 无 | 已完成（E5 用户接受）；自动化门禁（E1）、真实会话成功路径（E2）、隔离取消路径与独立评审修复（E3）、图片粘贴/`auto-paste=false` 确认（E4）；GUI 内配置优化另行设计（`IMP-018`） | [MOD-005](modules/MOD-005-auto-paste.md) |
 
 模块 ID 使用 `MOD-NNN`，永久稳定、不复用。卡片文件名为 `modules/MOD-NNN-<lower-kebab-slug>.md`。
 
@@ -47,6 +48,7 @@
 MOD-001 core-history-store
    ├──▶ MOD-002 gnome-extension-bridge ──┐
    └──▶ MOD-003 gpui-panel-ui ───────────┴──▶ MOD-004 app-integration-setup
+                                                  └──▶ MOD-005 auto-paste
 ```
 
 ## 更新规则

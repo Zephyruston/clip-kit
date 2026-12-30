@@ -114,7 +114,38 @@ def main():
     zenity_log = open(os.path.join(TMP, "zenity.log"), "wb")
     service_log = None
 
-    setup_extension()
+    ext_dir = setup_extension()
+    schema_dir = os.path.join(ext_dir, "schemas")
+
+    def gsettings_get(key):
+        out = subprocess.run(
+            [
+                "gsettings",
+                "--schemadir",
+                schema_dir,
+                "get",
+                "org.gnome.shell.extensions.clip-kit",
+                key,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return out.stdout.strip()
+
+    auto_paste_default = gsettings_get("auto-paste")
+    default_paste_keybinding = gsettings_get("default-paste-keybinding")
+    paste_bindings_default = gsettings_get("paste-keybindings")
+    record(
+        "schema_autopaste_defaults",
+        auto_paste_default == "true"
+        and default_paste_keybinding == "'<Control>v'"
+        and "kitty|<Shift><Control>v" in paste_bindings_default
+        and "xterm|<Shift><Insert>" in paste_bindings_default,
+        f"auto_paste={auto_paste_default} default={default_paste_keybinding}",
+    )
+
     shell = subprocess.Popen(
         ["gnome-shell", "--wayland", "--headless", "--virtual-monitor", "1280x800"],
         env=env,
@@ -169,6 +200,70 @@ def main():
             "[clip-kit] tray indicator ready"
             if indicator_log
             else read_text(shell_log_path)[-500:],
+        )
+
+        # auto-paste defaults to true; with no previous focus target the
+        # extension must log no_target, skip injection, and keep working.
+        spool_dir = os.path.join(env["XDG_RUNTIME_DIR"], "clip-kit", "spool")
+        os.makedirs(spool_dir, mode=0o700, exist_ok=True)
+        autopaste_path = os.path.join(spool_dir, "s-900-abcdef0123456789.bin")
+        autopaste_payload = "AUTOPASTE_NO_TARGET_MARKER"
+        autopaste_bytes = autopaste_payload.encode("utf-8")
+        with open(autopaste_path, "wb") as handle:
+            handle.write(autopaste_bytes)
+        os.chmod(autopaste_path, 0o600)
+        conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        try:
+            autopaste_value = conn.call_sync(
+                EXT_BUS_NAME,
+                "/org/clipkit/ClipKit/Extension",
+                "org.clipkit.ClipKit.Extension",
+                "SetClipboard",
+                GLib.Variant(
+                    "(stst)",
+                    ("text/plain;charset=utf-8", len(autopaste_bytes), autopaste_path, 900),
+                ),
+                None,
+                Gio.DBusCallFlags.NO_AUTO_START,
+                5000,
+                None,
+            ).unpack()[0]
+            autopaste_error = None
+        except Exception as exc:  # noqa: BLE001
+            autopaste_value = None
+            autopaste_error = str(exc)
+        no_target_log = wait_for(
+            lambda: re.search(
+                r"\[clip-kit\] auto_paste write_id=900 ok=false reason=no_target",
+                read_text(shell_log_path),
+            ),
+            timeout=3,
+            interval=0.1,
+        )
+        record(
+            "autopaste_no_target_skips",
+            autopaste_error is None
+            and autopaste_value is True
+            and bool(no_target_log)
+            and not os.path.exists(autopaste_path),
+            f"value={autopaste_value} error={autopaste_error} "
+            f"log={bool(no_target_log)} spool_exists={os.path.exists(autopaste_path)}",
+        )
+
+        # Keep the existing M0 writeback/self-loop suite deterministic by
+        # disabling auto-paste for those calls (manual Ctrl+V behavior).
+        subprocess.run(
+            [
+                "gsettings",
+                "--schemadir",
+                schema_dir,
+                "set",
+                "org.gnome.shell.extensions.clip-kit",
+                "auto-paste",
+                "false",
+            ],
+            env=env,
+            check=True,
         )
 
         # Find Xwayland display/auth for xsel clipboard fixture.
@@ -284,7 +379,6 @@ def main():
         # Disabling the extension while SetClipboard is in flight must reply promptly
         # with false, cancel async IO, and remove the spool file (IMP-008).
         conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        spool_dir = os.path.join(env["XDG_RUNTIME_DIR"], "clip-kit", "spool")
         os.makedirs(spool_dir, mode=0o700, exist_ok=True)
         inflight_path = os.path.join(spool_dir, "s-900-abcdef0123456789.bin")
         payload_size = 16 * 1024 * 1024
@@ -484,6 +578,369 @@ def main():
             f"symlink_exists={os.path.lexists(symlink_path)}",
         )
 
+        # Auto-paste with an unparsable shortcut must log invalid_shortcut and
+        # never inject. Settings are written into the isolated dconf only.
+        zenity2 = subprocess.Popen(
+            ["zenity", "--info", "--text=autopaste target", "--title=autopaste-target"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        procs.append(zenity2)
+        time.sleep(1.0)
+        try:
+            zenity_activated = conn.call_sync(
+                EXT_BUS_NAME,
+                "/org/clipkit/ClipKit/Extension",
+                "org.clipkit.ClipKit.Extension",
+                "ActivatePanel",
+                GLib.Variant("(sb)", ("zenity", False)),
+                None,
+                Gio.DBusCallFlags.NO_AUTO_START,
+                5000,
+                None,
+            ).unpack()[0]
+        except Exception:  # noqa: BLE001
+            zenity_activated = None
+        time.sleep(0.6)
+        subprocess.run(
+            [
+                "gsettings",
+                "--schemadir",
+                schema_dir,
+                "set",
+                "org.gnome.shell.extensions.clip-kit",
+                "auto-paste",
+                "true",
+            ],
+            env=env,
+            check=True,
+        )
+        subprocess.run(
+            [
+                "gsettings",
+                "--schemadir",
+                schema_dir,
+                "set",
+                "org.gnome.shell.extensions.clip-kit",
+                "default-paste-keybinding",
+                "not-a-valid-shortcut",
+            ],
+            env=env,
+            check=True,
+        )
+        invalid_path = os.path.join(spool_dir, "s-903-abcdef0123456789.bin")
+        invalid_payload = "AUTOPASTE_INVALID_SHORTCUT_MARKER"
+        invalid_bytes = invalid_payload.encode("utf-8")
+        with open(invalid_path, "wb") as handle:
+            handle.write(invalid_bytes)
+        os.chmod(invalid_path, 0o600)
+        try:
+            invalid_value = conn.call_sync(
+                EXT_BUS_NAME,
+                "/org/clipkit/ClipKit/Extension",
+                "org.clipkit.ClipKit.Extension",
+                "SetClipboard",
+                GLib.Variant(
+                    "(stst)",
+                    ("text/plain;charset=utf-8", len(invalid_bytes), invalid_path, 903),
+                ),
+                None,
+                Gio.DBusCallFlags.NO_AUTO_START,
+                5000,
+                None,
+            ).unpack()[0]
+            invalid_error = None
+        except Exception as exc:  # noqa: BLE001
+            invalid_value = None
+            invalid_error = str(exc)
+        invalid_any_log = wait_for(
+            lambda: re.search(
+                r"\[clip-kit\] auto_paste write_id=903 .*",
+                read_text(shell_log_path),
+            ),
+            timeout=3,
+            interval=0.1,
+        )
+        invalid_line = invalid_any_log.group(0) if invalid_any_log else ""
+        invalid_log = (
+            "ok=false reason=invalid_shortcut" in invalid_line
+            and "ok=true" not in invalid_line
+        )
+        record(
+            "autopaste_invalid_shortcut_skips",
+            invalid_error is None
+            and invalid_value is True
+            and invalid_log
+            and not os.path.exists(invalid_path),
+            f"value={invalid_value} error={invalid_error} "
+            f"line={invalid_line!r} activated={zenity_activated} "
+            f"spool_exists={os.path.exists(invalid_path)}",
+        )
+        subprocess.run(
+            [
+                "gsettings",
+                "--schemadir",
+                schema_dir,
+                "set",
+                "org.gnome.shell.extensions.clip-kit",
+                "default-paste-keybinding",
+                "<Control>v",
+            ],
+            env=env,
+            check=True,
+        )
+        # Disabling the extension while auto-paste is pending must cancel
+        # without injecting keys.
+        pending_path = os.path.join(spool_dir, "s-904-abcdef0123456789.bin")
+        pending_payload = b"AUTOPASTE_DISABLE_PENDING_MARKER"
+        with open(pending_path, "wb") as handle:
+            handle.write(pending_payload)
+        os.chmod(pending_path, 0o600)
+        try:
+            pending_value = conn.call_sync(
+                EXT_BUS_NAME,
+                "/org/clipkit/ClipKit/Extension",
+                "org.clipkit.ClipKit.Extension",
+                "SetClipboard",
+                GLib.Variant(
+                    "(stst)",
+                    (
+                        "text/plain;charset=utf-8",
+                        len(pending_payload),
+                        pending_path,
+                        904,
+                    ),
+                ),
+                None,
+                Gio.DBusCallFlags.NO_AUTO_START,
+                5000,
+                None,
+            ).unpack()[0]
+            pending_error = None
+        except Exception as exc:  # noqa: BLE001
+            pending_value = None
+            pending_error = str(exc)
+        disabled_pending = conn.call_sync(
+            "org.gnome.Shell.Extensions",
+            "/org/gnome/Shell/Extensions",
+            "org.gnome.Shell.Extensions",
+            "DisableExtension",
+            GLib.Variant("(s)", (EXT_UUID,)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            5000,
+            None,
+        ).unpack()[0]
+        pending_log = wait_for(
+            lambda: re.search(
+                r"\[clip-kit\] auto_paste write_id=904 ok=false reason=disabled",
+                read_text(shell_log_path),
+            ),
+            timeout=3,
+            interval=0.1,
+        )
+        pending_injected = re.search(
+            r"\[clip-kit\] auto_paste write_id=904 ok=true",
+            read_text(shell_log_path),
+        )
+        enabled_pending_again = conn.call_sync(
+            "org.gnome.Shell.Extensions",
+            "/org/gnome/Shell/Extensions",
+            "org.gnome.Shell.Extensions",
+            "EnableExtension",
+            GLib.Variant("(s)", (EXT_UUID,)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            5000,
+            None,
+        ).unpack()[0]
+        pending_reenabled = wait_for(lambda: bus_has_name(EXT_BUS_NAME), timeout=10)
+        record(
+            "autopaste_disable_cancels_pending",
+            pending_error is None
+            and pending_value is True
+            and bool(disabled_pending)
+            and bool(pending_log)
+            and not pending_injected
+            and bool(enabled_pending_again)
+            and bool(pending_reenabled),
+            f"value={pending_value} error={pending_error} "
+            f"disabled={disabled_pending} log={bool(pending_log)} "
+            f"injected={bool(pending_injected)} reenabled={bool(pending_reenabled)}",
+        )
+        conn.call_sync(
+            EXT_BUS_NAME,
+            "/org/clipkit/ClipKit/Extension",
+            "org.clipkit.ClipKit.Extension",
+            "ActivatePanel",
+            GLib.Variant("(sb)", ("zenity", False)),
+            None,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            5000,
+            None,
+        )
+        time.sleep(0.5)
+        # An external clipboard write while auto-paste is pending must cancel
+        # with clipboard_changed and never inject.
+        changed_path = os.path.join(spool_dir, "s-905-abcdef0123456789.bin")
+        changed_payload = b"AUTOPASTE_CLIPBOARD_CHANGED_MARKER"
+        with open(changed_path, "wb") as handle:
+            handle.write(changed_payload)
+        os.chmod(changed_path, 0o600)
+        try:
+            changed_value = conn.call_sync(
+                EXT_BUS_NAME,
+                "/org/clipkit/ClipKit/Extension",
+                "org.clipkit.ClipKit.Extension",
+                "SetClipboard",
+                GLib.Variant(
+                    "(stst)",
+                    (
+                        "text/plain;charset=utf-8",
+                        len(changed_payload),
+                        changed_path,
+                        905,
+                    ),
+                ),
+                None,
+                Gio.DBusCallFlags.NO_AUTO_START,
+                5000,
+                None,
+            ).unpack()[0]
+            changed_error = None
+        except Exception as exc:  # noqa: BLE001
+            changed_value = None
+            changed_error = str(exc)
+        time.sleep(0.04)
+        try:
+            subprocess.run(
+                ["xsel", "--clipboard", "--input"],
+                env=xsel_env,
+                input="EXTERNAL_CLIPBOARD_MARKER",
+                text=True,
+                timeout=3,
+                capture_output=True,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        changed_log = wait_for(
+            lambda: re.search(
+                r"\[clip-kit\] auto_paste write_id=905 ok=false reason=clipboard_changed",
+                read_text(shell_log_path),
+            ),
+            timeout=3,
+            interval=0.05,
+        )
+        changed_injected = re.search(
+            r"\[clip-kit\] auto_paste write_id=905 ok=true",
+            read_text(shell_log_path),
+        )
+        record(
+            "autopaste_clipboard_changed_skips",
+            changed_error is None
+            and changed_value is True
+            and bool(changed_log)
+            and not changed_injected,
+            f"value={changed_value} error={changed_error} "
+            f"log={bool(changed_log)} injected={bool(changed_injected)}",
+        )
+        # Opening the panel while auto-paste is pending must cancel with
+        # panel_opened and never inject.
+        conn.call_sync(
+            EXT_BUS_NAME,
+            "/org/clipkit/ClipKit/Extension",
+            "org.clipkit.ClipKit.Extension",
+            "ActivatePanel",
+            GLib.Variant("(sb)", ("zenity", False)),
+            None,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            5000,
+            None,
+        )
+        time.sleep(0.5)
+        mismatch_path = os.path.join(spool_dir, "s-906-abcdef0123456789.bin")
+        mismatch_payload = b"AUTOPASTE_PANEL_OPENED_MARKER"
+        with open(mismatch_path, "wb") as handle:
+            handle.write(mismatch_payload)
+        os.chmod(mismatch_path, 0o600)
+        try:
+            mismatch_value = conn.call_sync(
+                EXT_BUS_NAME,
+                "/org/clipkit/ClipKit/Extension",
+                "org.clipkit.ClipKit.Extension",
+                "SetClipboard",
+                GLib.Variant(
+                    "(stst)",
+                    (
+                        "text/plain;charset=utf-8",
+                        len(mismatch_payload),
+                        mismatch_path,
+                        906,
+                    ),
+                ),
+                None,
+                Gio.DBusCallFlags.NO_AUTO_START,
+                5000,
+                None,
+            ).unpack()[0]
+            mismatch_error = None
+        except Exception as exc:  # noqa: BLE001
+            mismatch_value = None
+            mismatch_error = str(exc)
+        time.sleep(0.06)
+        conn.call_sync(
+            EXT_BUS_NAME,
+            "/org/clipkit/ClipKit/Extension",
+            "org.clipkit.ClipKit.Extension",
+            "ActivatePanel",
+            GLib.Variant("(sb)", ("org.clipkit.ClipKit", False)),
+            None,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            5000,
+            None,
+        )
+        mismatch_log = wait_for(
+            lambda: re.search(
+                r"\[clip-kit\] auto_paste write_id=906 ok=false reason=panel_opened",
+                read_text(shell_log_path),
+            ),
+            timeout=3,
+            interval=0.05,
+        )
+        mismatch_injected = re.search(
+            r"\[clip-kit\] auto_paste write_id=906 ok=true",
+            read_text(shell_log_path),
+        )
+        record(
+            "autopaste_panel_opened_cancels_pending",
+            mismatch_error is None
+            and mismatch_value is True
+            and bool(mismatch_log)
+            and not mismatch_injected,
+            f"value={mismatch_value} error={mismatch_error} "
+            f"log={bool(mismatch_log)} injected={bool(mismatch_injected)}",
+        )
+        subprocess.run(
+            [
+                "gsettings",
+                "--schemadir",
+                schema_dir,
+                "set",
+                "org.gnome.shell.extensions.clip-kit",
+                "auto-paste",
+                "false",
+            ],
+            env=env,
+            check=True,
+        )
+        try:
+            os.killpg(zenity2.pid, signal.SIGTERM)
+            zenity2.wait(timeout=2)
+        except Exception:
+            pass
+
         # Production binary CLI contract (no service running yet).
         binary = os.path.join(REPO_ROOT, "target", "debug", "clip-kit")
         bin_env = env.copy()
@@ -576,7 +1033,7 @@ def main():
 
         final_shell_text = read_text(shell_log_path)
         final_activation_lines = re.findall(
-            r"\[clip-kit\] panel activated app_id=org\.clipkit\.ClipKit .*",
+            r"\[clip-kit\] panel activated app_id=org\.clipkit\.ClipKit center_requested=true .*",
             final_shell_text,
         )
         final_activation_ok = []
@@ -621,7 +1078,12 @@ def main():
         )
         record(
             "no_content_in_logs",
-            "SECRET_MARKER_CLIPKIT" not in all_logs,
+            "SECRET_MARKER_CLIPKIT" not in all_logs
+            and "AUTOPASTE_NO_TARGET_MARKER" not in all_logs
+            and "AUTOPASTE_INVALID_SHORTCUT_MARKER" not in all_logs
+            and "AUTOPASTE_DISABLE_PENDING_MARKER" not in all_logs
+            and "AUTOPASTE_CLIPBOARD_CHANGED_MARKER" not in all_logs
+            and "AUTOPASTE_PANEL_OPENED_MARKER" not in all_logs,
             "marker text absent from shell/probe/zenity/test/service logs",
         )
         js_errors = [

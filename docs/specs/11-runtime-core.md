@@ -89,6 +89,8 @@ CREATE INDEX IF NOT EXISTS idx_items_order ON items(pinned DESC, created_at DESC
 - 图片写入：先写 `images/<hash>.<ext>.tmp-<pid>`（0600）再原子 rename；失败清理 tmp。
 - 列表读取按排序规则最多 `MAX_ITEMS` 条；搜索/过滤在 UI 侧对列表内存过滤。
 - 写回取内容：按 id 读取 `Content`（文本从 DB，图片读文件）；文件缺失返回 `StoreError::ContentMissing`。
+- 写回成功后扩展可自行执行自动粘贴（[31-auto-paste.md](31-auto-paste.md)）；App worker/UI/bridge 的写回命令、
+  `WriteGuard`、160 ms 关闭、取消/超时与 toast 均不因自动粘贴增加新命令或事件，App 无需感知其结果。
 
 ## 4. 图片处理与缩略图
 
@@ -140,6 +142,7 @@ pub enum CoreEvent {
   `event="writeback" write_id=... ok=true|false`、`event="extension_status" online=true|false`、
   `event="ui_filter" items=... matched=... duration_us=...`；绝不记录文本、查询词、图片字节或 spool 内容。
 - 错误日志使用 `%error` 且确保错误类型不携带原文（`StoreError::InvalidContent` 不带内容）；`Debug` 脱敏。
+- 扩展自动粘贴日志仅记 `event=auto_paste`/`write_id`/`ok`/`reason` 枚举，不记录剪贴板内容、窗口标题或异常明文。
 - 关键路径计时（捕获入库耗时、写回耗时、列表加载耗时）用 debug/info 级别可选输出，用于 Demo 证据。
 
 ## 7. 跨引用
